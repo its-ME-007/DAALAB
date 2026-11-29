@@ -103,3 +103,40 @@ def aggregate_runs(per_run: Sequence[Dict[str, float]], keys: Sequence[str]) -> 
     for key in keys:
         out[key] = mean_ci([run[key] for run in per_run if key in run])
     return out
+
+
+# ----------------------------------------------------------------------------
+# Parallel-job metrics (heterogeneous partitioning, docs/CAPS_EVOLUTION_PLAN.md 4.4)
+# ----------------------------------------------------------------------------
+
+def speedup(t_seq: float, t_par: float) -> float:
+    """S = T_seq / T_par."""
+    return t_seq / t_par if t_par > 0 else 0.0
+
+
+def parallel_efficiency(t_seq: float, t_par: float, n_workers: int) -> float:
+    """E = S / P (meaningful for homogeneous workers only)."""
+    return speedup(t_seq, t_par) / n_workers if n_workers > 0 else 0.0
+
+
+def heterogeneous_efficiency(total_ops: float, capacities: Sequence[float], t_par: float) -> float:
+    """E_h = (N / sum C_i) / T_par: ideal time with every worker perfectly busy over actual time."""
+    total_c = sum(capacities)
+    if total_c <= 0 or t_par <= 0:
+        return 0.0
+    return (total_ops / total_c) / t_par
+
+
+def load_imbalance(finish_times: Sequence[float]) -> float:
+    """lambda = max t_i / mean t_i over participating workers (1.0 = perfect)."""
+    vals = [t for t in finish_times if t > 0]
+    if not vals:
+        return 1.0
+    return max(vals) / (sum(vals) / len(vals))
+
+
+def utilisation(busy_times: Sequence[float], n_workers: int, t_par: float) -> float:
+    """sum busy_i / (P * T_par), P = workers available to the job (idle ones count)."""
+    if n_workers <= 0 or t_par <= 0:
+        return 0.0
+    return sum(busy_times) / (n_workers * t_par)

@@ -293,7 +293,7 @@ class MetricsCollector:
 
 if __name__ == "__main__":
     print("""
-    DAALAB Load Testing Suite
+    CAPS Load Testing Suite
     =========================
     
     Available scenarios:

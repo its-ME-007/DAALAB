@@ -2,7 +2,7 @@
 
 ## 🎉 What Was Built
 
-A complete **scheduler-worker architecture** for DAALAB with:
+A complete **scheduler-worker architecture** for CAPS with:
 - ✅ Complexity-aware job scheduling
 - ✅ Docker-based isolated execution
 - ✅ Load balancing for fault tolerance

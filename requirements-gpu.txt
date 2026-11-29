@@ -1,0 +1,6 @@
+# Optional GPU support for a CAPS worker. Install on the GPU host only:
+#   pip install -r requirements-worker.txt -r requirements-gpu.txt
+# cupy-cuda12x with the [ctk] extra pulls the CUDA runtime/NVRTC wheels, so no
+# system CUDA toolkit is needed (tested: CuPy 14.2 + CUDA 12.9 on an RTX 5060,
+# driver 621). Use cupy-cuda13x instead if you prefer CUDA 13.
+cupy-cuda12x[ctk]>=13.4

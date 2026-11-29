@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Start all services for scheduler-worker architecture testing
 
-Write-Host "[START] Starting DAALAB Scheduler-Worker Architecture" -ForegroundColor Cyan
+Write-Host "[START] Starting CAPS Scheduler-Worker Architecture" -ForegroundColor Cyan
 Write-Host "=" * 70
 
 # Check if Python is available

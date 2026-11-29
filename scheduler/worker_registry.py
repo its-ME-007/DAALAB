@@ -41,6 +41,34 @@ class WorkerRegistry:
         self._state_cache: Dict[str, tuple[WorkerState, datetime]] = {}
         self._worker_id_to_url: Dict[str, str] = {}  # Maps worker_id -> worker_url
         self._http_client: Optional[httpx.AsyncClient] = None
+        # Online performance model per (worker_id, workload): effective capacity
+        # C (ops/s, EWMA-refined after every chunk) and fixed round-trip latency
+        # L (s, re-measured by /ping at the start of every parallel job).
+        self.perf: Dict[tuple, Dict[str, float]] = {}
+
+    EWMA_ALPHA = 0.3  # C <- 0.7 C + 0.3 measured
+
+    def get_perf(self, worker_id: str, workload: str) -> Optional[Dict[str, float]]:
+        return self.perf.get((worker_id, workload))
+
+    def seed_perf(self, worker_id: str, workload: str, capacity: float, latency: float) -> None:
+        """Initialise the model from calibration / ping if it has no history yet."""
+        self.perf.setdefault((worker_id, workload), {"capacity": capacity, "latency": latency, "samples": 0})
+
+    def update_perf(self, worker_id: str, workload: str, capacity: Optional[float] = None,
+                    latency: Optional[float] = None) -> Dict[str, float]:
+        """EWMA update with a new measurement (either field may be omitted)."""
+        a = self.EWMA_ALPHA
+        m = self.perf.setdefault((worker_id, workload), {"capacity": capacity or 0.0, "latency": latency or 0.0, "samples": 0})
+        if capacity is not None and capacity > 0:
+            m["capacity"] = capacity if m["capacity"] <= 0 else (1 - a) * m["capacity"] + a * capacity
+        if latency is not None and latency >= 0:
+            m["latency"] = (1 - a) * m["latency"] + a * latency
+        m["samples"] = m.get("samples", 0) + 1
+        return m
+
+    def reset_perf(self) -> None:
+        self.perf.clear()
     
     async def _get_http_client(self) -> httpx.AsyncClient:
         """Get or create async HTTP client."""

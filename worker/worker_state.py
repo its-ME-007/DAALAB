@@ -8,7 +8,7 @@ import threading
 import time
 import psutil
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Any, Dict, Optional
 from common.models import WorkerState as WorkerStateModel
 
 
@@ -48,6 +48,9 @@ class WorkerState:
         # Resource monitoring (optional)
         self._cpu_util: Optional[float] = None
         self._mem_util: Optional[float] = None
+
+        # Heterogeneous parallel scheduling info (device, calibration, throttle)
+        self._parallel_info: Dict[str, Any] = {}
         
         if self.enable_resource_monitoring:
             self._start_resource_monitoring()
@@ -94,8 +97,18 @@ class WorkerState:
                 cpu_util=self._cpu_util,
                 mem_util=self._mem_util,
                 is_healthy=self._is_healthy,
-                last_heartbeat=self._last_heartbeat
+                last_heartbeat=self._last_heartbeat,
+                **self._parallel_info
             )
+
+    def set_parallel_info(self, **fields: Any) -> None:
+        """Set device / capacity / throttle fields reported in /status."""
+        with self._lock:
+            for key, value in fields.items():
+                if value is None:
+                    self._parallel_info.pop(key, None)
+                else:
+                    self._parallel_info[key] = value
     
     def update_heartbeat(self) -> None:
         """Update last heartbeat timestamp."""

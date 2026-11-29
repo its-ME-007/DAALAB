@@ -1,5 +1,5 @@
 """
-DAALAB Scheduler-Worker Architecture Diagram
+CAPS Scheduler-Worker Architecture Diagram
 
 ASCII diagram for documentation and presentations
 """

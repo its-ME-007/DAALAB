@@ -1,0 +1,133 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CAPS Parallel Scheduling</title>
+<style>
+  :root {
+    --bg: #14172b; --panel: rgba(30, 30, 46, 0.85); --border: rgba(255,255,255,0.1);
+    --text: #e4e4e7; --muted: #9ca3af; --accent: #8b5cf6; --ok: #22c55e; --bad: #ef4444; --warn: #f59e0b;
+    --equal: #9ca3af; --capacity_aware: #3b82f6; --dynamic: #ef4444; --dynamic_gss: #f59e0b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Inter, -apple-system, "Segoe UI", Roboto, sans-serif; color: var(--text);
+         background: linear-gradient(135deg, #1a1a2e 0%, #16213e 50%, #0f3460 100%); min-height: 100vh; }
+  .wrap { max-width: 1400px; margin: 0 auto; padding: 18px; }
+  header { display: flex; justify-content: space-between; align-items: baseline; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+  header h1 { font-size: 20px; margin: 0; }
+  header .sub { color: var(--muted); font-size: 13px; }
+  .grid { display: grid; grid-template-columns: 360px 1fr; gap: 14px; }
+  @media (max-width: 980px) { .grid { grid-template-columns: 1fr; } }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 14px; }
+  .panel h2 { font-size: 14px; margin: 0 0 10px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+  label { display: block; font-size: 12px; color: var(--muted); margin: 8px 0 3px; }
+  input, select { width: 100%; padding: 7px 9px; border-radius: 8px; border: 1px solid var(--border);
+                  background: #0f1225; color: var(--text); font-size: 14px; }
+  button { padding: 8px 12px; border-radius: 8px; border: 1px solid var(--border); background: #262a45;
+           color: var(--text); cursor: pointer; font-size: 13px; }
+  button:hover { border-color: var(--accent); }
+  button.primary { background: var(--accent); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+  table { width: 100%; border-collapse: collapse; font-size: 12.5px; }
+  th, td { text-align: left; padding: 6px 6px; border-bottom: 1px solid var(--border); vertical-align: top; }
+  th { color: var(--muted); font-weight: 500; }
+  td.num { font-variant-numeric: tabular-nums; text-align: right; }
+  .tag { display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; border: 1px solid var(--border); }
+  .tag.gpu { color: #c4b5fd; border-color: #7c3aed; }
+  .tag.cpu { color: #93c5fd; border-color: #2563eb; }
+  .tag.down { color: var(--bad); border-color: var(--bad); }
+  .throttle { color: var(--warn); font-size: 11px; }
+  .faults button { padding: 3px 7px; font-size: 11px; }
+  .metrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+  .metric { background: #0f1225; border: 1px solid var(--border); border-radius: 8px; padding: 8px 10px; }
+  .metric .k { color: var(--muted); font-size: 11px; }
+  .metric .v { font-size: 17px; font-variant-numeric: tabular-nums; margin-top: 2px; }
+  .ok { color: var(--ok); } .bad { color: var(--bad); }
+  #gantt { width: 100%; min-height: 160px; }
+  .legend span { display: inline-flex; align-items: center; gap: 5px; margin-right: 12px; font-size: 12px; color: var(--muted); }
+  .legend i { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
+  .hist tr { cursor: pointer; } .hist tr:hover td { background: rgba(255,255,255,0.03); }
+  .err { color: var(--bad); font-size: 13px; margin-top: 8px; white-space: pre-wrap; }
+  .chk { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--text); margin: 3px 0; }
+  .chk input { width: auto; }
+  .note { color: var(--muted); font-size: 12px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>CAPS: Heterogeneous Parallel Scheduling</h1>
+      <div class="sub">One job, partitioned across CPU and GPU workers. Capacities are measured, never declared; every artificial limit is shown as a throttle.</div>
+    </div>
+    <div class="sub" id="conn">connecting…</div>
+  </header>
+
+  <div class="grid">
+    <div>
+      <div class="panel">
+        <h2>Submit job</h2>
+        <label for="workload">Workload</label>
+        <select id="workload">
+          <option value="monte_carlo">Monte Carlo π (N samples)</option>
+          <option value="matmul">Matrix multiply (n × n)</option>
+        </select>
+        <label for="n">Size</label>
+        <input id="n" value="2e9">
+        <label for="strategy">Strategy</label>
+        <select id="strategy">
+          <option value="equal">Equal (baseline)</option>
+          <option value="capacity_aware" selected>Capacity-aware (static, latency-aware)</option>
+          <option value="dynamic">Dynamic (capacity-weighted GSS)</option>
+          <option value="dynamic_gss">Dynamic (classic GSS, ablation)</option>
+        </select>
+        <label>Workers</label>
+        <div id="workerChecks" class="note">loading…</div>
+        <div class="row">
+          <button class="primary" id="run">Run</button>
+          <button id="compare" title="Run every strategy one after another on the same settings">Compare all strategies</button>
+        </div>
+        <div class="err" id="err"></div>
+      </div>
+
+      <div class="panel">
+        <h2>History</h2>
+        <table class="hist"><thead><tr><th>Strategy</th><th>Size</th><th class="num">Time</th><th></th></tr></thead>
+          <tbody id="history"></tbody></table>
+      </div>
+    </div>
+
+    <div>
+      <div class="panel">
+        <h2>Workers</h2>
+        <table>
+          <thead><tr><th>Worker</th><th>Device</th><th class="num">Calibrated</th><th class="num">Model C</th>
+            <th class="num">Latency</th><th>Fault injection</th></tr></thead>
+          <tbody id="workers"></tbody>
+        </table>
+        <div class="row">
+          <input id="regUrl" placeholder="http://host:port (register a remote worker)" style="flex:1">
+          <button id="register">Register</button>
+          <button id="resetModels" title="Forget online estimates; fall back to worker calibration">Reset models</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2 id="jobTitle">Chunk timeline</h2>
+        <div class="legend" id="legend"></div>
+        <svg id="gantt"></svg>
+        <div class="note" id="planNote"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Result</h2>
+        <div class="metrics" id="metrics"><div class="note">Run a job to see results.</div></div>
+      </div>
+    </div>
+  </div>
+</div>
+<script src="/parallel.js"></script>
+</body>
+</html>

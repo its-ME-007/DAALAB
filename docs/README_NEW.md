@@ -1,4 +1,4 @@
-# 🚀 DAALAB - Algorithm Analysis Platform with AI
+# 🚀 CAPS - Algorithm Analysis Platform with AI
 
 A comprehensive platform for algorithm visualization, code execution, and AI-powered code analysis. Features secure Docker-based code execution, Supabase authentication with ES256 JWT, and a LangChain-powered AI assistant microservice.
 
@@ -48,8 +48,8 @@ The platform consists of **two microservices**:
 1. Clone the repository:
 
 ```bash
-git clone <repository-url>
-cd DAALAB
+git clone <repository-url> CAPS
+cd CAPS
 ```
 
 2. Install dependencies:
@@ -308,7 +308,7 @@ kill -9 <PID>
 ## 📁 Project Structure
 
 ```
-DAALAB/
+CAPS/
 ├── api_server.py           # Main FastAPI server
 ├── auth.py                 # ES256 JWT authentication
 ├── schema.sql              # Database schema

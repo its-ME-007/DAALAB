@@ -1,6 +1,6 @@
-# Start both microservices for the DAALAB platform
+# Start both microservices for the CAPS platform
 
-Write-Host "🚀 Starting DAALAB Platform Microservices..." -ForegroundColor Cyan
+Write-Host "🚀 Starting CAPS Platform Microservices..." -ForegroundColor Cyan
 Write-Host ""
 
 # Check if .env file exists

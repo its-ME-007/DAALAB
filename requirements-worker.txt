@@ -1,0 +1,8 @@
+# Minimal dependencies for a CAPS chunk worker (CPU). No Docker SDK, no LLM stack.
+fastapi>=0.100.0
+uvicorn>=0.23.0
+pydantic>=2.0.0
+numpy>=1.26
+psutil>=5.9.0
+python-dotenv
+httpx>=0.24.0

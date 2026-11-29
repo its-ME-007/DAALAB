@@ -1,0 +1,45 @@
+# Heterogeneous CPU workers with real Docker CPU limits (plan P3).
+#   docker compose up -d --build
+# The coordinator runs on the host:
+#   WORKER_URLS=http://localhost:8101,http://localhost:8102,http://localhost:8103[,http://localhost:8104] \
+#     python -m scheduler.scheduler_server
+# Add the native GPU worker on port 8104 (see docs/PARALLEL_SCHEDULING.md).
+# Workers detect the quota from cgroups, size their kernel thread pool to it
+# and report "docker cpus=<n>" in the /status `throttle` field.
+
+x-worker: &worker
+  build:
+    context: .
+    dockerfile: Dockerfile.worker
+  image: caps-worker:latest
+  restart: unless-stopped
+  environment: &worker-env
+    ENABLE_CODE_EXEC: "false"
+    WORKER_PORT: "8001"
+    CAPS_TOKEN: ${CAPS_TOKEN:-}
+    INJECT_LATENCY_MS: ${INJECT_LATENCY_MS:-0}
+
+services:
+  cpu-small:
+    <<: *worker
+    cpus: 0.5
+    environment:
+      <<: *worker-env
+      WORKER_ID: cpu-small
+    ports: ["8101:8001"]
+
+  cpu-med:
+    <<: *worker
+    cpus: 1
+    environment:
+      <<: *worker-env
+      WORKER_ID: cpu-med
+    ports: ["8102:8001"]
+
+  cpu-large:
+    <<: *worker
+    cpus: 2
+    environment:
+      <<: *worker-env
+      WORKER_ID: cpu-large
+    ports: ["8103:8001"]

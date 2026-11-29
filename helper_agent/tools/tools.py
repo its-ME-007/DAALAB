@@ -177,9 +177,9 @@ def read_user_code(filename: str = "") -> str:
         # Strip quotes if present
         filename = filename.strip().strip("'").strip('"')
         
-        # Get the temp_files directory: DAALAB/code_assist/temp_files/
+        # Get the temp_files directory: CAPS/code_assist/temp_files/
         # __file__ is in helper_agent/tools/tools.py
-        # Go up 3 levels to DAALAB, then to code_assist/temp_files
+        # Go up 3 levels to CAPS, then to code_assist/temp_files
         root_dir = os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(__file__))), "code_assist", "temp_files")
         
         # Debug: Print the resolved path

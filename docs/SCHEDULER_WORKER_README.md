@@ -1,15 +1,15 @@
-# 🚀 DAALAB Scheduler-Worker Architecture
+# 🚀 CAPS Scheduler-Worker Architecture
 
 ## Implementation Complete! ✅
 
-Your DAALAB repository has been successfully refactored into a **scheduler-worker architecture** with complexity-aware job routing.
+Your CAPS repository has been successfully refactored into a **scheduler-worker architecture** with complexity-aware job routing.
 
 ---
 
 ## 📁 New Directory Structure
 
 ```
-DAALAB/
+CAPS/
 ├── common/                      # Shared models and constants
 │   ├── models.py               # Pydantic models for all services
 │   └── constants.py            # Configuration constants
@@ -412,7 +412,7 @@ docker info
 
 ```powershell
 # Run from project root
-cd D:\DAALAB
+cd D:\CAPS
 python -m scheduler.scheduler_server  # Not: python scheduler/scheduler_server.py
 ```
 

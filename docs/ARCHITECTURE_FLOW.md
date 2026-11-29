@@ -1,4 +1,4 @@
-# DAALAB Complete Architecture Flow
+# CAPS Complete Architecture Flow
 
 ## Service Architecture (After Refactoring)
 

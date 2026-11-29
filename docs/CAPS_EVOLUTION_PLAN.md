@@ -1,6 +1,8 @@
 # CAPS Evolution Plan: Heterogeneous Parallel Scheduling
 
-> Status: **proposal under review**. No implementation has started.
+> Status: **implemented** (P0–P7; P8 deployment tooling written, E10 not run).
+> See [`PARALLEL_SCHEDULING.md`](PARALLEL_SCHEDULING.md) for usage, deviations
+> from this plan and measured results.
 > Scope: evolve CAPS from job-level routing into a framework that partitions one
 > computational job across heterogeneous CPU/GPU workers, with the smallest
 > possible change set to existing code.

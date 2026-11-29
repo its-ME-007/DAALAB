@@ -11,7 +11,12 @@ import os
 import uuid
 import tempfile
 import time
-from fastapi import FastAPI, HTTPException, BackgroundTasks
+
+# Pin cores / size BLAS pools before anything imports NumPy.
+from worker.chunk_executor import apply_cpu_limits
+KERNEL_THREADS, CPU_LIMIT_LABELS = apply_cpu_limits()
+
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Header
 from fastapi.middleware.cors import CORSMiddleware
 import uvicorn
 from datetime import datetime, timezone
@@ -20,15 +25,19 @@ from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 import asyncio
 
-from worker.container_runner import ContainerRunner, CppContainerRunner
+from typing import Optional
 from worker.worker_state import WorkerState
+from worker.chunk_executor import FaultState, SharedCache, calibrate, run_with_slowdown
 from common.constants import MAX_CONCURRENT_JOBS
 from common.models import (
     ExecutionRequest,
     ExecutionResult,
     WorkerState as WorkerStateModel,
     HealthResponse,
-    Language
+    Language,
+    ChunkRequest,
+    ChunkResult,
+    FaultRequest,
 )
 
 load_dotenv()
@@ -46,9 +55,25 @@ worker_state = WorkerState(
     enable_resource_monitoring=ENABLE_RESOURCE_MONITORING
 )
 
-# Container runners
-python_runner = ContainerRunner()
-cpp_runner = CppContainerRunner()
+# Arbitrary user-code execution (/execute). Must be disabled on any public host;
+# chunk execution (/execute_chunk) never needs Docker.
+ENABLE_CODE_EXEC = os.getenv("ENABLE_CODE_EXEC", "true").lower() == "true"
+CAPS_TOKEN = os.getenv("CAPS_TOKEN", "")
+python_runner = cpp_runner = None
+if ENABLE_CODE_EXEC:
+    try:
+        from worker.container_runner import ContainerRunner, CppContainerRunner
+        python_runner = ContainerRunner()
+        cpp_runner = CppContainerRunner()
+    except Exception as e:  # Docker not installed / daemon not running
+        ENABLE_CODE_EXEC = False
+        print(f"[WARN] Code execution disabled (Docker unavailable): {e}")
+
+# Heterogeneous parallel chunk execution state
+fault_state = FaultState()
+shared_cache = SharedCache()
+chunk_lock = asyncio.Lock()  # one kernel at a time: the worker is one device
+DEVICE_INFO = {"device": "cpu", "device_name": None}
 
 # Bounded concurrency: allow up to MAX_CONCURRENT_JOBS jobs to execute at once
 # (replaces the previous single global lock that serialized all execution).
@@ -72,6 +97,7 @@ async def lifespan(app: FastAPI):
     print(f"[STARTUP] Worker {WORKER_ID} starting up...")
     worker_state.mark_healthy()
     worker_state.update_heartbeat()
+    await asyncio.to_thread(init_parallel)
     
     yield
     
@@ -81,7 +107,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="DAALAB Worker Service",
+    title="CAPS Worker Service",
     description="Isolated code execution worker with Docker containers",
     version="1.0.0",
     lifespan=lifespan
@@ -177,6 +203,128 @@ async def execute_job(request: ExecutionRequest):
 # API Endpoints
 # ============================================================================
 
+def _throttle_label() -> Optional[str]:
+    labels = CPU_LIMIT_LABELS + fault_state.label()
+    return "; ".join(labels) if labels else None
+
+
+def _refresh_parallel_info() -> None:
+    worker_state.set_parallel_info(throttle=_throttle_label())
+
+
+def init_parallel() -> None:
+    """Detect the device (never configured) and calibrate capacity."""
+    from workloads import detect_device
+
+    DEVICE_INFO.update(detect_device())
+    capacities = {}
+    if os.getenv("SKIP_CALIBRATION", "").lower() != "true":
+        capacities = calibrate(DEVICE_INFO["device"], KERNEL_THREADS, fault_state.slowdown)
+    worker_state.set_parallel_info(
+        device=DEVICE_INFO["device"],
+        device_name=DEVICE_INFO["device_name"],
+        capacity_ops_s=capacities.get("monte_carlo"),
+        capacities=capacities or None,
+        kernel_threads=KERNEL_THREADS,
+        throttle=_throttle_label(),
+    )
+    caps = ", ".join(f"{k}={v:.3g} ops/s" for k, v in capacities.items()) or "skipped"
+    print(f"[CALIBRATE] {WORKER_ID}: device={DEVICE_INFO['device']} ({DEVICE_INFO['device_name']}), "
+          f"threads={KERNEL_THREADS}, capacity: {caps}, throttle: {_throttle_label()}")
+
+
+def _check_token(token: Optional[str]) -> None:
+    if CAPS_TOKEN and token != CAPS_TOKEN:
+        raise HTTPException(status_code=401, detail="invalid or missing X-CAPS-Token")
+
+
+@app.post("/execute_chunk", response_model=ChunkResult)
+async def execute_chunk(request: ChunkRequest, x_caps_token: Optional[str] = Header(None)):
+    """Run one chunk of a registered workload in-process and return its partial result."""
+    _check_token(x_caps_token)
+    if fault_state.latency_ms > 0:
+        await asyncio.sleep(fault_state.latency_ms / 1000.0)
+    if fault_state.take_failure():
+        raise HTTPException(status_code=503, detail="worker down (injected fault)")
+
+    from workloads import get_workload
+    try:
+        workload = get_workload(request.workload)
+    except KeyError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    shared = shared_cache.put(request.shared) if request.shared else None
+    needed_key = request.params.get("shared_key")
+    if shared is None and needed_key is not None:
+        shared = shared_cache.get(needed_key)
+        if shared is None:
+            raise HTTPException(status_code=409, detail="shared_missing")
+
+    device = DEVICE_INFO["device"]
+    worker_state.increment_queue_cost(0.0)
+    try:
+        async with chunk_lock:
+            t_start = time.perf_counter()
+            kernel = asyncio.ensure_future(asyncio.to_thread(
+                run_with_slowdown,
+                lambda: workload.run_chunk(request.params, device, KERNEL_THREADS, shared),
+                lambda: fault_state.slowdown,
+                lambda: fault_state.slowdown_since,
+            ))
+            # An injected crash fails the request at once (like a dropped connection)
+            # instead of when the abandoned kernel eventually finishes.
+            while not kernel.done():
+                await asyncio.wait({kernel}, timeout=0.02)
+                if not kernel.done() and fault_state.crashed_during(t_start):
+                    raise HTTPException(status_code=503, detail="worker failed during chunk (injected fault); work lost")
+            partial, compute_ms = kernel.result()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"chunk failed: {e}")
+    finally:
+        worker_state.decrement_queue_cost(0.0)
+        worker_state.update_heartbeat()
+    if fault_state.crashed_during(t_start):
+        raise HTTPException(status_code=503, detail="worker failed during chunk (injected fault); work lost")
+
+    return ChunkResult(
+        job_id=request.job_id, chunk_id=request.chunk_id, worker_id=WORKER_ID,
+        partial=partial, compute_ms=compute_ms, ops=float(partial.get("ops", 0)),
+        device=device, throttle=_throttle_label(),
+    )
+
+
+@app.get("/ping")
+async def ping():
+    """Round-trip probe used by the coordinator to measure latency (includes injected latency)."""
+    if fault_state.latency_ms > 0:
+        await asyncio.sleep(fault_state.latency_ms / 1000.0)
+    if fault_state.is_down():
+        raise HTTPException(status_code=503, detail="worker down (injected fault)")
+    return {"worker_id": WORKER_ID, "t": time.time()}
+
+
+@app.post("/admin/fault")
+async def inject_fault(fault: FaultRequest, x_caps_token: Optional[str] = Header(None)):
+    """Change slowdown / latency / downtime mid-run (experiment E8). Reported in `throttle`."""
+    _check_token(x_caps_token)
+    if fault.reset:
+        fault_state.reset()
+    if fault.slowdown is not None:
+        fault_state.set_slowdown(fault.slowdown)
+    if fault.latency_ms is not None:
+        fault_state.latency_ms = fault.latency_ms
+    if fault.down_for_s is not None:
+        fault_state.set_down(fault.down_for_s)
+    if fault.fail_next is not None:
+        fault_state.fail_next = fault.fail_next
+    _refresh_parallel_info()
+    return {"worker_id": WORKER_ID, "throttle": _throttle_label(),
+            "slowdown": fault_state.slowdown, "latency_ms": fault_state.latency_ms,
+            "down_for_s": max(0.0, fault_state.down_until - time.time())}
+
+
 @app.post("/execute")
 async def execute_code(
     request: ExecutionRequest,
@@ -191,6 +339,8 @@ async def execute_code(
     3. Executes job in background
     4. Returns job_id for status polling
     """
+    if not ENABLE_CODE_EXEC:
+        raise HTTPException(status_code=403, detail="Code execution disabled on this worker (ENABLE_CODE_EXEC=false)")
     try:
         # Increment queue cost immediately
         worker_state.increment_queue_cost(request.estimated_cost_ms)
@@ -218,6 +368,7 @@ async def get_status():
     
     Called by scheduler to make routing decisions.
     """
+    _refresh_parallel_info()  # down-time countdown in `throttle`
     state = worker_state.get_state()
     return state.model_dump()
 

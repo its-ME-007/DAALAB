@@ -1,6 +1,6 @@
 # 🧪 Testing Guide for Scheduler-Worker Architecture
 
-Complete testing strategy for DAALAB scheduler-worker implementation with baseline vs. proposed algorithm comparison.
+Complete testing strategy for CAPS scheduler-worker implementation with baseline vs. proposed algorithm comparison.
 
 ---
 
@@ -482,11 +482,11 @@ docker pull gcc:latest
 
 ```powershell
 # Run tests from project root
-cd D:\DAALAB
+cd D:\CAPS
 pytest tests/unit/ -v
 
 # Add project to PYTHONPATH if needed
-$env:PYTHONPATH = "D:\DAALAB"
+$env:PYTHONPATH = "D:\CAPS"
 ```
 
 ### Locust Web UI Not Accessible

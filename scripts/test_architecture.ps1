@@ -1,7 +1,7 @@
 #!/usr/bin/env pwsh
 # Quick test script for scheduler-worker architecture
 
-Write-Host "🧪 Testing DAALAB Scheduler-Worker Architecture" -ForegroundColor Cyan
+Write-Host "🧪 Testing CAPS Scheduler-Worker Architecture" -ForegroundColor Cyan
 Write-Host "=" * 70
 Write-Host ""
 

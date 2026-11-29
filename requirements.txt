@@ -1,5 +1,5 @@
 # ============================================================================
-# DAALAB Scheduler-Worker Architecture Dependencies
+# CAPS Scheduler-Worker Architecture Dependencies
 # ============================================================================
 
 # Core Web Framework
@@ -36,6 +36,9 @@ mistralai
 
 # Scheduler-Worker Architecture (New)
 psutil>=5.9.0  # Resource monitoring for workers
+
+# Heterogeneous parallel scheduling (workloads/). GPU: see requirements-gpu.txt
+numpy>=1.26
 
 # Static complexity analysis (C++ backend; Python uses stdlib ast)
 tree-sitter>=0.22.0

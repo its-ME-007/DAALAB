@@ -15,7 +15,7 @@ import httpx
 import asyncio
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, FileResponse
 import uvicorn
 from datetime import datetime, timezone
 from typing import Dict, Optional
@@ -36,12 +36,27 @@ from common.models import (
     HealthResponse,
     Language
 )
-from auth import get_user_id_from_request
+try:
+    from auth import get_user_id_from_request
+except Exception as _auth_error:  # Supabase not configured: the scheduler only needs the JWT 'sub'
+    print(f"[WARN] auth module unavailable ({_auth_error}); using unverified JWT 'sub' extraction")
+
+    def get_user_id_from_request(request: Request):
+        header = request.headers.get("Authorization") or ""
+        if not header.startswith("Bearer "):
+            return None
+        try:
+            import jwt
+            return jwt.decode(header.split(" ", 1)[1], options={"verify_signature": False}).get("sub")
+        except Exception:
+            return None
+from common.models import ParallelJobRequest, FaultRequest
+from scheduler.coordinator import Coordinator
 
 load_dotenv()
 
 app = FastAPI(
-    title="DAALAB Scheduler Service",
+    title="CAPS Scheduler Service",
     description="Complexity-aware job scheduler for distributed code execution",
     version="2.0.0"
 )
@@ -455,6 +470,97 @@ async def set_scheduler_mode(mode: str):
 
 
 # ============================================================================
+# Heterogeneous Parallel Jobs (docs/CAPS_EVOLUTION_PLAN.md)
+# ============================================================================
+
+coordinator = Coordinator(worker_registry)
+STATIC_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "static")
+
+
+@app.post("/api/parallel-jobs")
+async def submit_parallel_job(req: ParallelJobRequest, wait: bool = False):
+    """Partition one workload across workers. Returns job_id; ?wait=true blocks until done."""
+    try:
+        job = coordinator.submit(req)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    if wait:
+        await coordinator.run(job)
+        return job.to_dict()
+    asyncio.create_task(coordinator.run(job))
+    return {"job_id": job.id, "status": job.status}
+
+
+@app.get("/api/parallel-jobs")
+async def list_parallel_jobs():
+    return [j.to_dict(include_events=False) for j in reversed(list(coordinator.jobs.values()))]
+
+
+@app.get("/api/parallel-jobs/{job_id}")
+async def get_parallel_job(job_id: str):
+    job = coordinator.jobs.get(job_id)
+    if job is None:
+        raise HTTPException(status_code=404, detail="Parallel job not found")
+    return job.to_dict()
+
+
+@app.post("/api/workers/register")
+async def register_worker_endpoint(body: Dict[str, str]):
+    """Add a worker URL at runtime (e.g. a cloud VM). Body: {"url": "http://host:port"}."""
+    url = (body.get("url") or "").rstrip("/")
+    if not url.startswith(("http://", "https://")):
+        raise HTTPException(status_code=400, detail="url must start with http:// or https://")
+    worker_registry.register_worker(url)
+    state = await worker_registry.fetch_worker_state(url)
+    return {"registered": url, "reachable": state is not None,
+            "worker_id": state.worker_id if state else None, "workers": worker_registry.worker_urls}
+
+
+@app.get("/api/parallel/workers")
+async def parallel_workers():
+    """Worker states plus the coordinator's live capacity/latency model."""
+    states = await worker_registry.fetch_all_worker_states(use_cache=False)
+    out = []
+    for s in states:
+        d = s.model_dump(mode="json")
+        d["url"] = worker_registry.get_worker_url_by_id(s.worker_id)
+        d["model"] = {wl: m for (wid, wl), m in worker_registry.perf.items() if wid == s.worker_id}
+        out.append(d)
+    reachable = {d["url"] for d in out}
+    for url in worker_registry.worker_urls:
+        if url not in reachable:
+            out.append({"worker_id": None, "url": url, "is_healthy": False})
+    return out
+
+
+@app.post("/api/parallel/workers/{worker_id}/fault")
+async def forward_fault(worker_id: str, fault: FaultRequest):
+    """Forward a fault-injection request to one worker (dashboard / experiment E8)."""
+    url = worker_registry.get_worker_url_by_id(worker_id)
+    if url is None:
+        raise HTTPException(status_code=404, detail="unknown worker")
+    r = await coordinator.client().post(f"{url}/admin/fault", json=fault.model_dump(exclude_none=True))
+    return JSONResponse(status_code=r.status_code, content=r.json())
+
+
+@app.post("/api/parallel/models/reset")
+async def reset_models():
+    """Forget online capacity/latency estimates (fall back to worker calibration)."""
+    worker_registry.reset_perf()
+    return {"reset": True}
+
+
+@app.get("/parallel")
+async def parallel_dashboard():
+    return FileResponse(os.path.join(STATIC_DIR, "parallel.html"))
+
+
+@app.get("/parallel.js")
+async def parallel_dashboard_js():
+    return FileResponse(os.path.join(STATIC_DIR, "parallel.js"), media_type="application/javascript")
+
+
+# ============================================================================
 # Background Tasks
 # ============================================================================
 
@@ -502,7 +608,7 @@ async def startup_event():
 async def root():
     """Root endpoint."""
     return {
-        "service": "DAALAB Scheduler Service",
+        "service": "CAPS Scheduler Service",
         "version": "2.0.0",
         "scheduling_mode": SCHEDULING_MODE.value,
         "workers": len(worker_registry.worker_urls),
@@ -510,7 +616,10 @@ async def root():
             "submit_job": "POST /api/submit-job",
             "run_code_sync": "POST /api/run-code",
             "job_status": "GET /api/job/{job_id}",
-            "health": "GET /api/health"
+            "health": "GET /api/health",
+            "parallel_jobs": "POST /api/parallel-jobs, GET /api/parallel-jobs/{job_id}",
+            "register_worker": "POST /api/workers/register",
+            "dashboard": "GET /parallel"
         }
     }
 

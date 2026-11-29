@@ -80,7 +80,7 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(
-    title="DAALAB Load Balancer",
+    title="CAPS Load Balancer",
     description="Round-robin load balancer for scheduler instances",
     version="1.0.0",
     lifespan=lifespan
@@ -237,7 +237,7 @@ async def health_check():
 async def get_status():
     """Get detailed load balancer status."""
     return {
-        "service": "DAALAB Load Balancer",
+        "service": "CAPS Load Balancer",
         "algorithm": "round-robin",
         "schedulers": {
             "total": len(pool.all_schedulers),

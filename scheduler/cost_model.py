@@ -161,6 +161,22 @@ def get_complexity_class_cost(complexity: str) -> float:
     return COMPLEXITY_BASE_COST.get(complexity, DEFAULT_COST_MS)
 
 
+def workload_ops(complexity: str, n: int, constant: float = 1.0) -> float:
+    """Operation count of a parallel workload via the same growth model.
+
+    Monte Carlo declares O(n) (one op per sample); matrix multiply declares
+    O(n^3) with constant 2 (one multiply + one add per inner-loop step).
+    """
+    return constant * complexity_growth(complexity, n)
+
+
+def estimate_chunk_ms(ops: float, capacity_ops_s: float, latency_s: float = 0.0) -> float:
+    """Expected chunk time T = L + ops / C, in milliseconds (plan section 3)."""
+    if capacity_ops_s <= 0:
+        return float("inf")
+    return (latency_s + ops / capacity_ops_s) * 1000.0
+
+
 # ============================================================================
 # Cost Model Diagnostics
 # ============================================================================

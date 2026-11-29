@@ -1,4 +1,4 @@
-"""API Server - Frontend Gateway for DAALAB Platform
+"""API Server - Frontend Gateway for CAPS Platform
 
 ARCHITECTURE ROLE:
 This service acts as a FRONTEND/API GATEWAY that:

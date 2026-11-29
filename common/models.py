@@ -120,6 +120,13 @@ class WorkerState(BaseModel):
     mem_util: Optional[float] = Field(None, ge=0.0, le=1.0, description="Memory utilization (0-1)")
     is_healthy: bool = Field(default=True, description="Worker health status")
     last_heartbeat: datetime = Field(default_factory=datetime.utcnow)
+    # Heterogeneous parallel scheduling (optional; defaults keep old payloads valid)
+    device: str = Field(default="cpu", description="Detected compute device: cpu | gpu")
+    device_name: Optional[str] = Field(None, description="Real device name reported by the hardware")
+    capacity_ops_s: Optional[float] = Field(None, description="Calibrated Monte Carlo throughput (samples/s)")
+    capacities: Optional[Dict[str, float]] = Field(None, description="Calibrated throughput per workload (ops/s)")
+    throttle: Optional[str] = Field(None, description="Any artificial or resource limit, e.g. 'docker cpus=0.5'")
+    kernel_threads: Optional[int] = Field(None, description="Threads used by in-process kernels")
 
 
 class WorkerRegistration(BaseModel):
@@ -150,6 +157,57 @@ class SchedulingDecision(BaseModel):
     decision_time_ms: float
     worker_state_at_decision: WorkerState
     reasoning: Optional[str] = None
+
+
+# ============================================================================
+# Heterogeneous Parallel Scheduling Models (docs/CAPS_EVOLUTION_PLAN.md)
+# ============================================================================
+
+class PartitionStrategy(str, Enum):
+    """How one parallel job is divided across workers."""
+    EQUAL = "equal"                    # baseline: N/P each
+    CAPACITY_AWARE = "capacity_aware"  # static latency-aware water-filling
+    DYNAMIC = "dynamic"                # guided self-scheduling, capacity-weighted share
+    DYNAMIC_GSS = "dynamic_gss"        # ablation: classic GSS share R/(2P)
+
+
+class ChunkRequest(BaseModel):
+    """One partition of a parallel job, executed in-process on a worker."""
+    job_id: str
+    chunk_id: int
+    workload: str = Field(..., description="Registered workload name, e.g. 'monte_carlo'")
+    params: Dict[str, Any] = Field(default_factory=dict, description="Numeric chunk parameters")
+    shared: Optional[Dict[str, Any]] = Field(None, description="Per-job data sent once per worker (e.g. matrix B)")
+
+
+class ChunkResult(BaseModel):
+    """Partial result of one chunk."""
+    job_id: str
+    chunk_id: int
+    worker_id: str
+    partial: Dict[str, Any]
+    compute_ms: float = Field(..., description="Kernel time measured on the worker")
+    ops: float = 0.0
+    device: str = "cpu"
+    throttle: Optional[str] = None
+
+
+class ParallelJobRequest(BaseModel):
+    """Client request to run one workload partitioned across workers."""
+    workload: str = "monte_carlo"
+    params: Dict[str, Any] = Field(default_factory=lambda: {"n": 100_000_000})
+    strategy: PartitionStrategy = PartitionStrategy.CAPACITY_AWARE
+    worker_ids: Optional[List[str]] = Field(None, description="Restrict to these workers (default: all healthy)")
+    chunk_timeout_s: Optional[float] = Field(None, description="Per-chunk timeout; default scales with expected time")
+
+
+class FaultRequest(BaseModel):
+    """Mid-run fault injection on a worker (experiment E8)."""
+    slowdown: Optional[float] = Field(None, ge=1.0, description="Multiply kernel time by this factor")
+    latency_ms: Optional[float] = Field(None, ge=0.0, description="Injected per-request latency")
+    down_for_s: Optional[float] = Field(None, ge=0.0, description="Reject chunks for this many seconds")
+    fail_next: Optional[int] = Field(None, ge=0, description="Reject the next N chunk requests (deterministic tests)")
+    reset: bool = False
 
 
 # ============================================================================

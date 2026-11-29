@@ -1,0 +1,26 @@
+# CAPS chunk worker (CPU). Runs registered kernels in-process; never runs user code.
+FROM python:3.13-slim
+
+ENV PYTHONUNBUFFERED=1 \
+    PIP_NO_CACHE_DIR=1 \
+    ENABLE_CODE_EXEC=false \
+    ENABLE_RESOURCE_MONITORING=false \
+    CAPS_DISABLE_GPU=1 \
+    WORKER_HOST=0.0.0.0 \
+    WORKER_PORT=8001
+
+WORKDIR /app
+COPY requirements-worker.txt .
+RUN pip install -r requirements-worker.txt
+
+COPY common/ common/
+COPY worker/ worker/
+COPY workloads/ workloads/
+
+RUN useradd --create-home caps && chown -R caps /app
+USER caps
+
+EXPOSE 8001
+HEALTHCHECK --interval=10s --timeout=3s --start-period=60s \
+  CMD python -c "import urllib.request,os; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"WORKER_PORT\"]}/health', timeout=2)"
+CMD ["python", "-m", "worker.worker_server"]

@@ -1,0 +1,13 @@
+.git
+.venv
+venv
+__pycache__
+logs
+results
+static
+docs
+tests
+code_assist
+helper_agent
+*.pyc
+.env

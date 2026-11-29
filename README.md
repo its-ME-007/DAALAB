@@ -1,4 +1,4 @@
-# 🚀 DAALAB - Algorithm Analysis Platform
+# 🚀 CAPS - Algorithm Analysis Platform
 
 A comprehensive platform for secure code execution, algorithm analysis, and AI-powered code assistance. Features **Docker-based isolated code execution**, Supabase authentication with ES256 JWT, and a LangChain-powered AI assistant microservice.
 
@@ -10,6 +10,7 @@ A comprehensive platform for secure code execution, algorithm analysis, and AI-p
 ## 📋 Table of Contents
 
 - [Overview](#overview)
+- [Heterogeneous Parallel Scheduling](#-heterogeneous-parallel-scheduling)
 - [Docker Container Execution](#-docker-container-execution-architecture)
 - [System Architecture](#-system-architecture)
 - [Features](#-features)
@@ -22,7 +23,7 @@ A comprehensive platform for secure code execution, algorithm analysis, and AI-p
 
 ## Overview
 
-DAALAB enables users to write, execute, and analyze algorithms in a secure, isolated environment. The platform's core innovation is its **Docker-based code execution system**, ensuring that user-submitted code runs in complete isolation from the host system.
+CAPS enables users to write, execute, and analyze algorithms in a secure, isolated environment. The platform's core innovation is its **Docker-based code execution system**, ensuring that user-submitted code runs in complete isolation from the host system.
 
 ### Key Capabilities
 
@@ -33,6 +34,27 @@ DAALAB enables users to write, execute, and analyze algorithms in a secure, isol
 - ✅ **User Authentication**: ES256 JWT-based secure authentication
 - ✅ **Performance Visualization**: Interactive charts and analytics
 - ✅ **Microservices Architecture**: Independent scalability for AI and execution services
+- ✅ **Heterogeneous Parallel Scheduling**: One job partitioned across CPU and GPU workers with equal, capacity-aware and dynamic strategies
+
+## ⚡ Heterogeneous Parallel Scheduling
+
+CAPS can also split **one** computation across many heterogeneous workers
+(CPU containers or pinned processes, a CUDA GPU, cloud VMs), merge the partial
+results, and compare partitioning strategies: equal, latency-aware
+capacity-proportional (water-filling), and capacity-weighted guided
+self-scheduling. Capacities are measured, never declared, and every artificial
+limit is reported as a `throttle`.
+
+```bash
+python scripts/local_cluster.py up                      # CPU workers on 1/2/4 cores + GPU worker
+WORKER_URLS=<printed list> python -m scheduler.scheduler_server
+# open http://localhost:8000/parallel for the live chunk Gantt dashboard
+python -m evaluation.run_parallel_experiments --workers <WORKER_URLS> --experiments all
+```
+
+Details, design, deviations from the plan and measured results:
+[docs/PARALLEL_SCHEDULING.md](docs/PARALLEL_SCHEDULING.md). Plan:
+[docs/CAPS_EVOLUTION_PLAN.md](docs/CAPS_EVOLUTION_PLAN.md).
 
 ## 🐳 Docker Container Execution Architecture
 
@@ -238,8 +260,8 @@ Powered by **LangChain agents** with specialized tools:
 ### Step 1: Clone Repository
 
 ```bash
-git clone <repository-url>
-cd DAALAB
+git clone <repository-url> CAPS
+cd CAPS
 ```
 
 ### Step 2: Install Dependencies
@@ -615,6 +637,8 @@ For issues, questions, or contributions:
 
 ## 🔗 Related Documentation
 
+- [Heterogeneous Parallel Scheduling](docs/PARALLEL_SCHEDULING.md)
+- [CAPS Evolution Plan](docs/CAPS_EVOLUTION_PLAN.md)
 - [AI Service Documentation](docs/AI_SERVICE_README.md)
 - [Database Schema](docs/schema.sql)
 - [Migration Guide](docs/DATABASE_MIGRATION_COMPLETE.md)

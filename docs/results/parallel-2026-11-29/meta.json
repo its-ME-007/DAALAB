@@ -1,0 +1,108 @@
+{
+  "started": "2026-11-29T15:40:17",
+  "args": {
+    "workers": "http://127.0.0.1:8101,http://127.0.0.1:8102,http://127.0.0.1:8103,http://127.0.0.1:8104",
+    "experiments": "all",
+    "reps": 10,
+    "n_cpu": 200000000,
+    "n_hybrid": 2000000000,
+    "sizes": "1e5,1e6,1e7,1e8,1e9,1e10",
+    "seq_max": 1000000000.0,
+    "latencies": "0,20,100",
+    "slowdown": 4.0,
+    "matmul_n": 2048,
+    "out": "results/parallel/full"
+  },
+  "host": {
+    "platform": "Windows-11-10.0.26200-SP0",
+    "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+    "python": "3.14.5",
+    "cpu_count": 20,
+    "numpy": "2.4.4",
+    "cupy": "14.2.0",
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+  },
+  "power": {
+    "on_mains": true,
+    "battery_percent": 80,
+    "power_plan": "Power Scheme GUID: cd7d1396-b7de-464b-b29a-9b4059c2413b  (Acer)"
+  },
+  "workers": [
+    {
+      "worker_id": "cpu-1",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-11-29T10:10:06.423839Z",
+      "device": "cpu",
+      "device_name": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+      "capacity_ops_s": 30659977.47472916,
+      "capacities": {
+        "matmul": 50119140885.40565,
+        "monte_carlo": 30659977.47472916
+      },
+      "throttle": "cpu affinity=1 core (1)",
+      "kernel_threads": 1,
+      "url": "http://127.0.0.1:8101"
+    },
+    {
+      "worker_id": "cpu-2",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-11-29T10:10:06.482593Z",
+      "device": "cpu",
+      "device_name": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+      "capacity_ops_s": 37508310.43267541,
+      "capacities": {
+        "matmul": 54873017141.0355,
+        "monte_carlo": 37508310.43267541
+      },
+      "throttle": "cpu affinity=2 cores (2-3)",
+      "kernel_threads": 2,
+      "url": "http://127.0.0.1:8102"
+    },
+    {
+      "worker_id": "cpu-4",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-11-29T10:10:06.482769Z",
+      "device": "cpu",
+      "device_name": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+      "capacity_ops_s": 77467234.58545093,
+      "capacities": {
+        "matmul": 63700090779.17822,
+        "monte_carlo": 77467234.58545093
+      },
+      "throttle": "cpu affinity=4 cores (4-7)",
+      "kernel_threads": 4,
+      "url": "http://127.0.0.1:8103"
+    },
+    {
+      "worker_id": "gpu-0",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-11-29T10:10:06.424210Z",
+      "device": "gpu",
+      "device_name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "capacity_ops_s": 60178053911.649055,
+      "capacities": {
+        "matmul": 98950267806.27559,
+        "monte_carlo": 60178053911.649055
+      },
+      "throttle": "cpu affinity=1 core (0)",
+      "kernel_threads": 1,
+      "url": "http://127.0.0.1:8104"
+    }
+  ]
+}
