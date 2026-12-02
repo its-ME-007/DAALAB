@@ -9,6 +9,10 @@ ENV PYTHONUNBUFFERED=1 \
     WORKER_HOST=0.0.0.0 \
     WORKER_PORT=8001
 
+# iproute2 provides tc/ip for optional WAN emulation (docker/worker-entrypoint.sh).
+RUN apt-get update && apt-get install -y --no-install-recommends iproute2 \
+    && rm -rf /var/lib/apt/lists/*
+
 WORKDIR /app
 COPY requirements-worker.txt .
 RUN pip install -r requirements-worker.txt
@@ -16,11 +20,14 @@ RUN pip install -r requirements-worker.txt
 COPY common/ common/
 COPY worker/ worker/
 COPY workloads/ workloads/
+COPY docker/worker-entrypoint.sh /usr/local/bin/caps-entrypoint
+RUN sed -i 's/\r$//' /usr/local/bin/caps-entrypoint && chmod 755 /usr/local/bin/caps-entrypoint \
+    && useradd --create-home caps && chown -R caps /app
 
-RUN useradd --create-home caps && chown -R caps /app
-USER caps
-
+# The container starts as root only so the entrypoint can apply tc/netem; it then
+# drops to the unprivileged `caps` user before starting the worker.
 EXPOSE 8001
 HEALTHCHECK --interval=10s --timeout=3s --start-period=60s \
   CMD python -c "import urllib.request,os; urllib.request.urlopen(f'http://127.0.0.1:{os.environ[\"WORKER_PORT\"]}/health', timeout=2)"
+ENTRYPOINT ["caps-entrypoint"]
 CMD ["python", "-m", "worker.worker_server"]

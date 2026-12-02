@@ -6,32 +6,38 @@ as *shared* data and cached there. Compute is O(n^3) against O(n^2) traffic, so
 communication cost is non-trivial and the latency term of the cost model
 matters.
 
-A unit is one row of C; ``unit_ops`` is 2*n^2 floating point operations.
+A unit is one row of C. Total work comes from the declared Big-O class (O(n^3),
+constant 2) via ``BaseWorkload``, i.e. 2*n^2 flops per row.
 Correctness is checked with Freivalds' algorithm (O(n^2) per trial) against the
 coordinator's own copy of A and B, so even large results are verified cheaply.
 """
 
 from __future__ import annotations
 
-import base64
 import hashlib
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
+from common.wire import as_array, nd
+
+from workloads import BaseWorkload
+
 
 def encode(arr: np.ndarray) -> Dict[str, Any]:
-    arr = np.ascontiguousarray(arr, dtype=np.float32)
-    return {"shape": list(arr.shape), "data": base64.b64encode(arr.tobytes()).decode("ascii")}
+    """Mark a float32 array for transport (binary frame, or base64 JSON fallback; common/wire.py)."""
+    return nd(np.ascontiguousarray(arr, dtype=np.float32))
 
 
-def decode(obj: Dict[str, Any]) -> np.ndarray:
-    return np.frombuffer(base64.b64decode(obj["data"]), dtype=np.float32).reshape(obj["shape"])
+def decode(obj: Any) -> np.ndarray:
+    """Array from any wire representation (ndarray marker, binary view or base64 JSON)."""
+    return as_array(obj).astype(np.float32, copy=False)
 
 
-class BlockedMatmul:
+class BlockedMatmul(BaseWorkload):
     name = "matmul"
-    complexity = "O(n^3)"
+    complexity = "O(n^3)"  # total ops = workload_ops("O(n^3)", n, 2): one multiply + one add
+    constant = 2.0
 
     def __init__(self) -> None:
         self._mats: Dict[Tuple[int, int], Tuple[np.ndarray, np.ndarray]] = {}
@@ -58,29 +64,23 @@ class BlockedMatmul:
 
     # -- planning ----------------------------------------------------------
     def units(self, params: Dict[str, Any]) -> int:
-        n = int(params["n"])
-        if n <= 0:
-            raise ValueError("n must be positive")
-        return n
+        return self.size(params)
 
-    def unit_ops(self, params: Dict[str, Any]) -> float:
-        n = int(params["n"])
-        return 2.0 * n * n
+    def bytes_per_unit(self, params: Dict[str, Any]) -> float:
+        """Raw payload per row: one float32 row of A out + one row of C back.
+
+        The coordinator scales this by the wire encoding (1.0 binary, 4/3 base64 JSON).
+        """
+        return 2.0 * self.size(params) * 4
+
+    def shared_bytes(self, params: Dict[str, Any]) -> float:
+        n = self.size(params)
+        return float(n * n * 4)
 
     def make_chunk(self, params: Dict[str, Any], start_unit: int, num_units: int) -> Dict[str, Any]:
         a, _ = self._matrices(params)
         rows = a[start_unit:start_unit + num_units]
         return {"row_start": int(start_unit), "a_rows": encode(rows), "shared_key": self.shared_key(params)}
-
-    def split(self, params: Dict[str, Any], sizes: List[int]) -> List[Dict[str, Any]]:
-        if sum(sizes) != self.units(params):
-            raise ValueError(f"sizes sum to {sum(sizes)}, job has {self.units(params)} units")
-        chunks, start = [], 0
-        for size in sizes:
-            if size > 0:
-                chunks.append(self.make_chunk(params, start, size))
-                start += size
-        return chunks
 
     def calibration(self, device: str, threads: int = 1) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]]]:
         params = {"n": 2048 if device == "gpu" else 1024, "seed": 99}

@@ -149,9 +149,43 @@ def plot_gantt(events, out, exp, config=None):
     plt.close(fig)
 
 
+def plot_prediction(runs, out):
+    """Predicted vs actual execution time per run (Patch 2), log-log with the y = x line."""
+    pts = [(r["workload"], r["strategy"], _f(r.get("exec_s")), _f(r.get("predicted_s"))) for r in runs
+           if r.get("predicted_s") not in (None, "") and r.get("status") == "completed"]
+    pts = [p for p in pts if p[2] > 0 and p[3] > 0]
+    if not pts:
+        return
+    fig, ax = plt.subplots(figsize=(5.8, 5.2))
+    markers = {"monte_carlo": "o", "matmul": "s"}
+    for wl in sorted({p[0] for p in pts}):
+        for st in sorted({p[1] for p in pts if p[0] == wl}):
+            sel = [p for p in pts if p[0] == wl and p[1] == st]
+            ax.scatter([p[2] for p in sel], [p[3] for p in sel], s=14, alpha=0.6, marker=markers.get(wl, "o"),
+                       color=COLORS.get(st), label=f"{wl} / {LABELS.get(st, st)}")
+    lo = min(min(p[2], p[3]) for p in pts) * 0.7
+    hi = max(max(p[2], p[3]) for p in pts) * 1.4
+    ax.plot([lo, hi], [lo, hi], color="black", lw=0.8)
+    ax.fill_between([lo, hi], [lo * 0.75, hi * 0.75], [lo * 1.25, hi * 1.25], color="grey", alpha=0.12,
+                    label="±25%")
+    ax.set_xscale("log")
+    ax.set_yscale("log")
+    ax.set_xlim(lo, hi)
+    ax.set_ylim(lo, hi)
+    ax.set_xlabel("Actual execution time (s)")
+    ax.set_ylabel("Predicted by cost model (s)")
+    ax.set_title("Prediction accuracy (each point = one run)")
+    ax.grid(alpha=0.3, which="both")
+    ax.legend(fontsize=6.5, loc="upper left")
+    fig.tight_layout()
+    fig.savefig(os.path.join(out, "prediction_accuracy.png"), dpi=150)
+    plt.close(fig)
+
+
 def plot_all(out: str) -> None:
     summary = _read(os.path.join(out, "summary.csv"))
     events = _read(os.path.join(out, "events.csv"))
+    plot_prediction(_read(os.path.join(out, "runs.csv")), out)
     plot_speedup_vs_p(summary, out)
     plot_time_vs_n(summary, out)
     plot_bars(summary, out, "E2-E4", "e2_e4_cpu_strategies.png", "E2-E4: heterogeneous CPU workers")
@@ -159,6 +193,8 @@ def plot_all(out: str) -> None:
     plot_bars(summary, out, "E7", "e7_latency.png", "E7: injected latency")
     plot_bars(summary, out, "E8", "e8_faults.png", "E8: mid-run slowdown / failure")
     plot_bars(summary, out, "E11", "e11_matmul.png", "E11: matrix multiplication")
+    plot_bars(summary, out, "E10", "e10_remote.png", "E10: remote workers (emulated WAN / LAN)")
+    plot_bars(summary, out, "E12", "e12_two_gpus.png", "E12: two GPUs")
     for exp in ("E2-E4", "E5", "E11"):
         plot_gantt(events, out, exp)
     for cfg in dict.fromkeys(e["config"] for e in events if e["experiment"] == "E8"):

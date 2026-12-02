@@ -49,9 +49,10 @@
         <td><b>${esc(w.worker_id)}</b><div class="note">${esc(w.url)}</div>
             ${w.throttle ? `<div class="throttle">⚠ ${esc(w.throttle)}</div>` : ""}</td>
         <td><span class="tag ${w.device}">${esc(w.device)}</span><div class="note">${esc(w.device_name || "")}</div>
-            <div class="note">${chunkCapable ? w.kernel_threads + " kernel thread(s)" : "no chunk support"}</div></td>
+            <div class="note">${chunkCapable ? w.kernel_threads + " kernel thread(s)" : "no chunk support"}${w.version ? " · " + esc(w.version) : ""}</div></td>
         <td class="num">${fmtRate(cal)}</td>
-        <td class="num">${fmtRate(model.capacity)}<div class="note">${model.samples ? model.samples + " chunks" : "not yet used"}</div></td>
+        <td class="num">${fmtRate(model.capacity)}<div class="note">${model.samples ? model.samples + " chunks" : "not yet used"}</div>
+            ${model.bandwidth ? `<div class="note">${(model.bandwidth / 1e6).toFixed(0)} MB/s link</div>` : ""}</td>
         <td class="num">${model.latency !== undefined ? (model.latency * 1000).toFixed(1) + " ms" : "–"}</td>
         <td class="faults">
           <button data-w="${esc(w.worker_id)}" data-f='{"slowdown":4}'>slow ×4</button>
@@ -90,23 +91,35 @@
     return await follow(job_id);
   }
 
+  let followSeq = 0;  // only the most recent follow() may render or stop polling
+
   function follow(jobId) {
     clearInterval(pollTimer);
+    const mine = ++followSeq;
     return new Promise((resolve) => {
+      let timer = null;
+      const stop = (value) => { clearInterval(timer); resolve(value); };
       const tick = async () => {
+        if (mine !== followSeq) return stop(null);  // superseded: never touch the newer job's timer
         try {
           const job = await api(`/api/parallel-jobs/${jobId}`);
+          if (mine !== followSeq) return stop(null);  // a newer follow() started while we waited
           currentJob = job;
           renderJob(job);
           if (job.status !== "running" && job.status !== "pending") {
-            clearInterval(pollTimer);
+            stop(job);
             loadHistory();
             loadWorkers();
-            resolve(job);
           }
-        } catch (e) { clearInterval(pollTimer); resolve(null); }
+        } catch (e) {
+          if (mine === followSeq) {
+            $("err").textContent = `Stopped following job ${jobId.slice(0, 8)}: ${e.message}`;
+            console.error(e);
+          }
+          stop(null);
+        }
       };
-      pollTimer = setInterval(tick, 150);
+      timer = pollTimer = setInterval(tick, 150);
       tick();
     });
   }
@@ -174,6 +187,7 @@
     if (p.sizes) parts.push("Static plan (units): " + Object.entries(p.sizes).map(([k, v]) => `${k}=${v}`).join(", "));
     if (p.t_star_s !== undefined) parts.push(`T* = ${fmtT(p.t_star_s)}`);
     if (p.predicted_makespan_s !== undefined) parts.push(`predicted makespan ${fmtT(p.predicted_makespan_s)}`);
+    if (p.uplink_bound_s) parts.push(`shared-uplink bound ${fmtT(p.uplink_bound_s)} (${p.uplink_mb_s.toFixed(0)} MB/s)`);
     if (p.dropped && p.dropped.length) parts.push(`dropped by water-filling: ${p.dropped.join(", ")}`);
     if (p.weighted !== undefined) parts.push(`dynamic, ${p.weighted ? "capacity-weighted" : "classic"} share, min chunk = C·${p.min_chunk_factor}·L`);
     parts.push(`${job.units_done}/${job.total_units} units done`);
@@ -193,7 +207,12 @@
     }
     if (r.correct !== undefined) cells.push(["Correct", r.correct ? '<span class="ok">yes</span>' : '<span class="bad">no</span>']);
     if (m.t_par_s !== undefined) {
-      cells.push(["Total time", fmtT(m.t_par_s)], ["Throughput", fmtRate(m.throughput_ops_s)],
+      const err = m.prediction_error;
+      cells.push(["Total time", fmtT(m.t_par_s)],
+        ["Predicted (model)", m.predicted_s !== undefined && m.predicted_s !== null ? `${fmtT(m.predicted_s)} <span class="note">vs ${fmtT(m.exec_s)} run</span>` : "–"],
+        ["Prediction error", err === null || err === undefined ? "–" :
+          `<span class="${Math.abs(err) <= 0.25 ? "ok" : "bad"}">${(err * 100).toFixed(1)}%</span>`],
+        ["Throughput", fmtRate(m.throughput_ops_s)],
         ["Load imbalance λ", fmt(m.load_imbalance, 3)], ["Utilisation", (100 * m.utilisation).toFixed(1) + "%"],
         ["Capacity-norm. eff. E_h", (100 * m.heterogeneous_efficiency).toFixed(1) + "%"],
         ["Chunks (failed/retried)", `${m.chunks} (${m.failed_chunks}/${m.retried_chunks})`],

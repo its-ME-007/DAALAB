@@ -53,19 +53,44 @@ class WorkerRegistry:
 
     def seed_perf(self, worker_id: str, workload: str, capacity: float, latency: float) -> None:
         """Initialise the model from calibration / ping if it has no history yet."""
-        self.perf.setdefault((worker_id, workload), {"capacity": capacity, "latency": latency, "samples": 0})
+        self.perf.setdefault((worker_id, workload), {"capacity": capacity, "latency": latency,
+                                                     "bandwidth": 0.0, "samples": 0})
 
     def update_perf(self, worker_id: str, workload: str, capacity: Optional[float] = None,
-                    latency: Optional[float] = None) -> Dict[str, float]:
-        """EWMA update with a new measurement (either field may be omitted)."""
+                    latency: Optional[float] = None, bandwidth: Optional[float] = None,
+                    count_sample: bool = True) -> Dict[str, float]:
+        """EWMA update with new measurements (any field may be omitted).
+
+        capacity: kernel ops/s (from worker-reported compute time), latency: s,
+        bandwidth: bytes/s of payload actually moved (Patch 3). A field with no
+        history yet takes the first measurement as is.
+        """
         a = self.EWMA_ALPHA
-        m = self.perf.setdefault((worker_id, workload), {"capacity": capacity or 0.0, "latency": latency or 0.0, "samples": 0})
-        if capacity is not None and capacity > 0:
-            m["capacity"] = capacity if m["capacity"] <= 0 else (1 - a) * m["capacity"] + a * capacity
+        m = self.perf.setdefault((worker_id, workload), {"capacity": 0.0, "latency": 0.0, "bandwidth": 0.0, "samples": 0})
+        m.setdefault("bandwidth", 0.0)
+        for key, value in (("capacity", capacity), ("bandwidth", bandwidth)):
+            if value is not None and value > 0:
+                m[key] = value if m[key] <= 0 else (1 - a) * m[key] + a * value
         if latency is not None and latency >= 0:
             m["latency"] = (1 - a) * m["latency"] + a * latency
-        m["samples"] = m.get("samples", 0) + 1
+        if count_sample:
+            m["samples"] = m.get("samples", 0) + 1
         return m
+
+    def bind_worker_id(self, worker_id: str, url: str) -> bool:
+        """Map worker_id -> url; refuse if another registered URL already owns that id.
+
+        Two machines starting the same spec would both report e.g. ``gpu-0``;
+        silently overwriting the mapping would send one machine's chunks to the
+        other (Patch 7). The first URL keeps the id; the duplicate is ignored.
+        """
+        owner = self._worker_id_to_url.get(worker_id)
+        if owner is not None and owner != url and owner in self.worker_urls:
+            print(f"[ERROR] worker_id '{worker_id}' at {url} duplicates the one at {owner}; "
+                  f"ignoring {url}. Give workers unique ids (local_cluster.py --id-prefix).")
+            return False
+        self._worker_id_to_url[worker_id] = url
+        return True
 
     def reset_perf(self) -> None:
         self.perf.clear()
@@ -149,10 +174,11 @@ class WorkerRegistry:
                     fetch_index += 1
                     
                     if isinstance(state, WorkerState):
+                        # Update worker_id to URL mapping (duplicates are rejected)
+                        if not self.bind_worker_id(state.worker_id, worker_url):
+                            continue
                         # Update cache with fresh state
                         self._state_cache[worker_url] = (state, now)
-                        # Update worker_id to URL mapping
-                        self._worker_id_to_url[state.worker_id] = worker_url
                         states.append(state)
                     else:
                         # Remove failed worker from cache

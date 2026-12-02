@@ -140,3 +140,21 @@ def utilisation(busy_times: Sequence[float], n_workers: int, t_par: float) -> fl
     if n_workers <= 0 or t_par <= 0:
         return 0.0
     return sum(busy_times) / (n_workers * t_par)
+
+
+def mape(actual: Sequence[float], predicted: Sequence[float]) -> float:
+    """Mean absolute percentage error, |actual - predicted| / actual, averaged (as a fraction).
+
+    Pairs with actual <= 0 are skipped. Empty -> nan.
+    """
+    errs = [abs(a - p) / a for a, p in zip(actual, predicted) if a > 0]
+    return sum(errs) / len(errs) if errs else float("nan")
+
+
+def bias(actual: Sequence[float], predicted: Sequence[float]) -> float:
+    """Signed mean relative error, (actual - predicted) / actual.
+
+    Positive = the model under-predicts (runs take longer than predicted).
+    """
+    errs = [(a - p) / a for a, p in zip(actual, predicted) if a > 0]
+    return sum(errs) / len(errs) if errs else float("nan")

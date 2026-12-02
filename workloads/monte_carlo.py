@@ -14,7 +14,8 @@ block boundaries merges to exactly the hits of a single full run.
   generator from the CPU one, so a CPU run and a GPU run of the same job agree
   statistically, not bit-for-bit.
 
-A unit is one block; ``unit_ops`` is the block size (Monte Carlo is O(n)).
+A unit is one block. Operation counts come from the declared Big-O class (O(n),
+constant 1) via ``BaseWorkload``; ``range_ops`` is exact for the partial last block.
 """
 
 from __future__ import annotations
@@ -24,6 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Dict, List
 
 import numpy as np
+
+from workloads import BaseWorkload
 
 DEFAULT_BLOCK = 1_000_000
 DEFAULT_SEED = 42
@@ -90,9 +93,12 @@ def _hits_gpu(base_seed: int, start: int, count: int) -> int:
     return int(out.get()[0])
 
 
-class MonteCarloPi:
+class MonteCarloPi(BaseWorkload):
     name = "monte_carlo"
-    complexity = "O(n)"
+    complexity = "O(n)"   # one op per sample; total ops = workload_ops("O(n)", n, 1)
+    constant = 1.0
+    # Embarrassingly parallel: chunk messages are a few hundred bytes regardless of
+    # size, so bytes_per_unit/shared_bytes stay 0 (fixed cost is part of latency L).
 
     # -- planning ----------------------------------------------------------
     @staticmethod
@@ -106,30 +112,17 @@ class MonteCarloPi:
         n, _, block = self._p(params)
         return -(-n // block)
 
-    def unit_ops(self, params: Dict[str, Any]) -> float:
+    def range_ops(self, params: Dict[str, Any], start_unit: int, num_units: int) -> float:
+        """Exact samples in a block range (the last block of a job may be partial)."""
         n, _, block = self._p(params)
-        return float(min(n, block))
-
-    def split(self, params: Dict[str, Any], sizes: List[int]) -> List[Dict[str, Any]]:
-        """Contiguous block ranges of the given unit counts (zero sizes skipped)."""
-        n, seed, block = self._p(params)
-        if sum(sizes) != self.units(params):
-            raise ValueError(f"sizes sum to {sum(sizes)}, job has {self.units(params)} units")
-        chunks, start = [], 0
-        for size in sizes:
-            if size <= 0:
-                continue
-            chunks.append(self.make_chunk(params, start, size))
-            start += size
-        return chunks
+        lo = start_unit * block
+        hi = min((start_unit + num_units) * block, n)
+        return float(max(0, hi - lo))
 
     def make_chunk(self, params: Dict[str, Any], start_unit: int, num_units: int) -> Dict[str, Any]:
         n, seed, block = self._p(params)
         return {"n_total": n, "base_seed": seed, "block": block,
                 "start_block": int(start_unit), "num_blocks": int(num_units)}
-
-    def shared(self, params: Dict[str, Any]) -> None:
-        return None  # embarrassingly parallel: nothing to ship besides chunk params
 
     def calibration(self, device: str, threads: int = 1):
         """Fixed calibration kernel: 1e6 samples per kernel thread on CPU, 1e8 on GPU (plan 3.1)."""

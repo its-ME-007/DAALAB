@@ -512,6 +512,11 @@ async def register_worker_endpoint(body: Dict[str, str]):
         raise HTTPException(status_code=400, detail="url must start with http:// or https://")
     worker_registry.register_worker(url)
     state = await worker_registry.fetch_worker_state(url)
+    if state is not None and not worker_registry.bind_worker_id(state.worker_id, url):
+        worker_registry.unregister_worker(url)
+        owner = worker_registry.get_worker_url_by_id(state.worker_id)
+        raise HTTPException(status_code=409, detail=f"worker_id '{state.worker_id}' is already registered at "
+                                                    f"{owner}; start workers with a unique --id-prefix")
     return {"registered": url, "reachable": state is not None,
             "worker_id": state.worker_id if state else None, "workers": worker_registry.worker_urls}
 

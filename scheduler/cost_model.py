@@ -170,11 +170,17 @@ def workload_ops(complexity: str, n: int, constant: float = 1.0) -> float:
     return constant * complexity_growth(complexity, n)
 
 
-def estimate_chunk_ms(ops: float, capacity_ops_s: float, latency_s: float = 0.0) -> float:
-    """Expected chunk time T = L + ops / C, in milliseconds (plan section 3)."""
+def estimate_chunk_ms(ops: float, capacity_ops_s: float, latency_s: float = 0.0,
+                      bytes_moved: float = 0.0, bandwidth_bytes_s: float = float("inf")) -> float:
+    """Expected chunk time T = L + bytes / B + ops / C, in milliseconds.
+
+    The transfer term (Patch 3) defaults to zero, so calls without payload
+    information keep the original T = L + ops / C model.
+    """
     if capacity_ops_s <= 0:
         return float("inf")
-    return (latency_s + ops / capacity_ops_s) * 1000.0
+    transfer_s = bytes_moved / bandwidth_bytes_s if bytes_moved > 0 and bandwidth_bytes_s > 0 else 0.0
+    return (latency_s + transfer_s + ops / capacity_ops_s) * 1000.0
 
 
 # ============================================================================

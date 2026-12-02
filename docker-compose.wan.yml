@@ -1,0 +1,28 @@
+# WAN emulation override (CAPS_PATCH_PLAN Patch 6). Replaces cloud workers.
+#
+#   docker compose -f docker-compose.yml -f docker-compose.wan.yml up -d --build
+#
+# Each worker shapes its traffic in both directions with tc netem (delay is
+# per direction, so the added RTT is about twice the delay). Workers report
+# "emulated WAN: <spec>" in their throttle field, so results are never mistaken
+# for real remote machines. Emulation reproduces the network, not independent
+# hardware: containers still share this laptop's CPU, power and thermal budget.
+
+x-wan: &wan
+  cap_add: [NET_ADMIN]
+
+services:
+  cpu-small:    # same region
+    <<: *wan
+    environment:
+      NETEM: "delay 10ms 2ms rate 200mbit"
+
+  cpu-med:      # cross-region
+    <<: *wan
+    environment:
+      NETEM: "delay 40ms 5ms rate 50mbit"
+
+  cpu-large:    # cross-continent
+    <<: *wan
+    environment:
+      NETEM: "delay 75ms 10ms loss 0.5% rate 20mbit"

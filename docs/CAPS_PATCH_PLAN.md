@@ -1,6 +1,10 @@
 # CAPS Patch Plan: Closing the Evolution
 
-> Status: **plan, not implemented.** Applies to branch `test` (base commit `1425fd8`).
+> Status: **implemented** on branch `test` (2026-12-02). Patches 1–5 and 7
+> were verified on the RTX 5060 laptop. Patch 6 (Docker) and the two-GPU LAN
+> runs of Patch 7 need Docker and the second laptop; see
+> [`PARALLEL_SCHEDULING.md`](PARALLEL_SCHEDULING.md) and [`LAN_RUNBOOK.md`](LAN_RUNBOOK.md).
+> Base commit `1425fd8`.
 > Context: verification on 2026-11-29/30 (RTX 4070 laptop) showed that P0–P7 of
 > [`CAPS_EVOLUTION_PLAN.md`](CAPS_EVOLUTION_PLAN.md) meet their completion
 > criteria, but the evolution is not complete: the complexity estimator is not

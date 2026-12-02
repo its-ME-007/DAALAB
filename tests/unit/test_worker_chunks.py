@@ -85,15 +85,35 @@ def test_unknown_workload_rejected(client):
 
 
 def test_matmul_needs_shared_then_uses_cache(client):
+    from common import wire
     from workloads.matmul import BlockedMatmul
 
     w = BlockedMatmul()
     params = {"n": 16}
     chunk = w.make_chunk(params, 0, 16)
-    body = {"job_id": "m", "chunk_id": 0, "workload": "matmul", "params": chunk}
+    body = wire.to_jsonable({"job_id": "m", "chunk_id": 0, "workload": "matmul", "params": chunk})
     assert client.post("/execute_chunk", json=body).status_code == 409
-    assert client.post("/execute_chunk", json={**body, "shared": w.shared(params)}).status_code == 200
+    with_shared = {**body, "shared": wire.to_jsonable(w.shared(params))}
+    assert client.post("/execute_chunk", json=with_shared).status_code == 200
     assert client.post("/execute_chunk", json=body).status_code == 200  # served from cache
+
+
+def test_binary_frame_roundtrip_through_worker(client):
+    import numpy as np
+
+    from common import wire
+    from workloads.matmul import BlockedMatmul, decode
+
+    w = BlockedMatmul()
+    params = {"n": 32, "seed": 5}
+    body = {"job_id": "b", "chunk_id": 0, "workload": "matmul", "params": w.make_chunk(params, 0, 32),
+            "shared": w.shared(params)}
+    r = client.post("/execute_chunk", content=wire.pack(body), headers={"content-type": wire.CONTENT_TYPE})
+    assert r.status_code == 200 and r.headers["content-type"].startswith(wire.CONTENT_TYPE)
+    res = wire.unpack(r.content)
+    a, b = w._matrices(params)
+    assert np.allclose(decode(res["partial"]["c_rows"]), a @ b, atol=1e-3)
+    assert w.merge(params, [res["partial"]])["correct"]
 
 
 def test_code_exec_disabled(client):

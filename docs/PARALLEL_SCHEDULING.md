@@ -55,6 +55,18 @@ Tests: `pytest tests/unit` (no workers needed; GPU tests skip without CUDA) and
 | P7 | Row-block matrix multiplication through the same coordinator | `workloads/matmul.py`, `tests/unit/test_matmul.py` |
 | P8 | Cloud worker deployment | `deploy/cloud_worker.sh`, this document |
 
+## Patches after review (docs/CAPS_PATCH_PLAN.md)
+
+| Patch | What changed | Verified here |
+|---|---|---|
+| 1 Big-O op counts | `BaseWorkload`: ops from `workload_ops(complexity, n, constant)`; exact `range_ops` | Unit tests; π hits and matmul checksums identical to `1425fd8` |
+| 2 Prediction accuracy | Predicted makespan for every strategy, per-chunk expected time, `mape()`/`bias()`, `prediction.csv`, prediction plot | Native runs (below) |
+| 3 Bandwidth model | `POST /ping` probe, *Bᵢ* online, shared-uplink bound, shared-data cache tracking, binary wire format | Matmul MAPE below 25% (it was 40–68%) |
+| 4 Harness fixes | Converged warm-up (5%, ≤ 3 jobs), `--model warm/reset`, B1 warm-up, medians, Docker guard, `matplotlib>=3.9` | Unit tests; full run |
+| 5 Dashboard | Fixed a polling race that could freeze a job on "running"; prediction and bandwidth shown; `scripts/verify_dashboard.py` (Playwright) | 26/26 browser checks pass |
+| 6 Docker WAN emulation | `docker/worker-entrypoint.sh` (netem in both directions via `ifb`), `docker-compose.wan.yml`, harness E10 with `docker pause`/`disconnect` faults | Entrypoint unit-tested; **not run: no Docker on this machine** |
+| 7 Two-laptop LAN | `--bind/--advertise/--id-prefix`, token required for non-loopback binds, duplicate-ID rejection, `version` in `/status`, `scripts/lan_preflight.py`, [`LAN_RUNBOOK.md`](LAN_RUNBOOK.md), harness E12 | Preflight GO/NO-GO and token enforcement tested on this laptop's Wi-Fi address; **two-GPU run needs the second laptop** |
+
 ## Architecture
 
 ```
@@ -120,12 +132,38 @@ Worker *i* has effective capacity *Cᵢ* (ops/s) and fixed round-trip latency
 Static failures (plan 3.5) retry the whole partition on the fastest healthy
 worker. Per-chunk timeouts default to `max(10 s, 5 × expected + 2 s)`.
 
-### Online model
+### Cost model and online refinement (after CAPS_PATCH_PLAN Patches 1–3)
 
-* `Lᵢ` is re-measured by `/ping` at the start of every job (3 probes; the median
-  of the last two).
-* `Cᵢ` starts from calibration and is refined after every chunk with
-  `Cᵢ ← 0.7·Cᵢ + 0.3·ops / (RTT − Lᵢ)`.
+* **Work from Big-O (Patch 1).** Each workload declares a complexity class and
+  a constant (Monte Carlo `O(n)`, 1; matmul `O(n^3)`, 2). Total operations come
+  from `cost_model.workload_ops()`, and `unit_ops = total / units`.
+* **Model per worker.** Kernel capacity *Cᵢ* (ops/s), fixed request latency
+  *Lᵢ* and payload bandwidth *Bᵢ*:
+  `Tᵢ = Lᵢ + Sᵢ/Bᵢ + nᵢ(1/Cᵢ + b/Bᵢ)`, where *b* is payload bytes per op and
+  *Sᵢ* is shared data (such as matrix B) not yet cached on the worker. The
+  partitioner receives `C'ᵢ = 1/(1/Cᵢ + b/Bᵢ)` and `L'ᵢ = Lᵢ + Sᵢ/Bᵢ`, so for
+  Monte Carlo (*b* = 0) plans are unchanged.
+* **Shared coordinator link.** All payload passes through the coordinator, so
+  concurrent transfers share one aggregate bandwidth *B꜀*. It is measured by
+  probing all workers at once (refreshed every 60 s, or when the worker set
+  changes), and every prediction is `max(per-worker model, L + total bytes / B꜀)`.
+  On a LAN, *B꜀* is the coordinator's Wi-Fi link.
+* **Measurement.**
+  * *Lᵢ*: `GET /ping` at the start of every job.
+  * *Bᵢ*: an adaptive `POST /ping` probe (1 → 4 → 16 MB until transfer
+    clearly dominates), then online from each chunk's transfer time
+    `RTT − Lᵢ − compute`. Noise is guarded against: tiny transfer times are
+    skipped and single-sample jumps are clamped.
+  * *Cᵢ*: worker calibration, then online from worker-reported kernel time only.
+  * All estimates use EWMA, α = 0.3.
+* **Predictions (Patch 2).** Every job records a predicted makespan:
+  per-partition finish times for static strategies, and the water-filling
+  bound T\* for dynamic ones. Every chunk records its expected time.
+  `runs.csv` holds `predicted_s`, `exec_s` and `prediction_error`;
+  `prediction.csv` holds MAPE and bias per workload and strategy.
+* **Wire format.** Chunks travel as a binary frame (`common/wire.py`: a JSON
+  header plus raw array blobs) instead of base64 JSON. Older workers fall back
+  to JSON automatically. `CAPS_WIRE=json` forces JSON.
 * `POST /api/parallel/models/reset` restores calibration values.
 
 ### Deviations from the plan (and why)
@@ -135,7 +173,7 @@ worker. Per-chunk timeouts default to `max(10 s, 5 × expected + 2 s)`.
    would then take far longer than the whole job takes on the GPU. The weighted
    share `R·Cᵢ/(2ΣC)` equals classic GSS when workers are homogeneous. Classic
    GSS is kept as `dynamic_gss` so the experiments show the difference.
-2. **Latency is not learned from `RTT − compute`.** For data-heavy chunks
+2. *(Superseded by Patch 3, kept for history.)* **Latency is not learned from `RTT − compute`.** For data-heavy chunks
    (matmul), `RTT − compute` is mostly transfer time, which grows with chunk
    size. Treating it as latency inflated `Lᵢ` to about 0.5 s, and the dynamic
    minimum chunk then swallowed the entire job. `Lᵢ` is therefore pure
@@ -210,6 +248,25 @@ variance. Measured WAN latency appears per worker in the dashboard and in
 `runs.csv`. Experiment E10 (remote workers) was **not run**: it needs a cloud
 account.
 
+### WAN emulation (Patch 6)
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.wan.yml up -d --build
+python -m evaluation.run_parallel_experiments --workers <cpu-small,cpu-med,cpu-large,gpu URLs>     --experiments E10 --docker-faults --allow-docker
+```
+
+The workers shape traffic in both directions with `tc netem`. The profiles
+are: same region, `delay 10ms 2ms rate 200mbit`; cross-region, `delay 40ms 5ms
+rate 50mbit`; and cross-continent, `delay 75ms 10ms loss 0.5% rate 20mbit`.
+Each worker reports `emulated WAN: <spec>` as a throttle. Emulation reproduces
+the network, not independent hardware.
+
+### Two laptops on a LAN (Patch 7)
+
+See [`LAN_RUNBOOK.md`](LAN_RUNBOOK.md): token, firewall rule,
+`local_cluster.py up --bind 0.0.0.0 --advertise <ip> --id-prefix <name>`,
+`scripts/lan_preflight.py`, then experiments E12 and E10.
+
 ### Environment variables
 
 | Variable | Where | Meaning |
@@ -217,6 +274,10 @@ account.
 | `WORKER_URLS` | coordinator | comma-separated worker URLs |
 | `CAPS_TOKEN` | both | shared secret for chunk and fault endpoints |
 | `DYNAMIC_MIN_FACTOR` | coordinator | min chunk = C·factor·L (default 10) |
+| `CAPS_WIRE` | coordinator | `binary` (default) or `json` chunk encoding |
+| `UPLINK_REFRESH_S`, `BANDWIDTH_PROBE_BYTES` | coordinator | shared-link probe interval (60 s), first probe size (1 MB) |
+| `NETEM` | worker (Docker) | netem spec applied by the entrypoint, labelled as emulated WAN |
+| `CAPS_VERSION` | worker | overrides the git commit reported in `/status` |
 | `ENABLE_CODE_EXEC` | worker | `false` refuses `/execute` |
 | `CPU_AFFINITY` | worker | pin to cores, e.g. `0`, `2-3`, `0,2,4` |
 | `KERNEL_THREADS` | worker | kernel threads (default: CPUs available) |
@@ -225,6 +286,94 @@ account.
 | `SKIP_CALIBRATION` | worker | tests only |
 
 ## Experiments
+
+### Results after the patches (2026-12-02)
+
+Native cluster on the RTX 5060 laptop, on mains power, with Docker not
+installed:
+- workers `cpu-1`, `cpu-2` and `cpu-4`, pinned to 1, 2 and 4 cores, plus `gpu-0`;
+- 10 repetitions per cell, after a converged warm-up;
+- **840 recorded runs, all correct.**
+
+Data and plots:
+- [`results/parallel-2026-12-02-warm/`](results/parallel-2026-12-02-warm/) (converged model)
+- [`results/parallel-2026-12-02-reset/`](results/parallel-2026-12-02-reset/) (calibration only)
+
+Reproduce with:
+
+```bash
+python -m evaluation.run_parallel_experiments --experiments E0,E1,E2,E5,E6,E7,E8,E9,E11 --reps 10
+```
+
+**Prediction accuracy (Patch 2 and 3).** Error is measured on the execution
+phase, from first dispatch to last chunk, and excludes the runs with injected
+faults, which the model cannot foresee.
+
+![prediction](results/parallel-2026-12-02-warm/prediction_accuracy.png)
+
+| Workload | Strategy | MAPE | Bias |
+|---|---|---|---|
+| Monte Carlo | equal | 8.9% | −3.8% |
+| Monte Carlo | capacity_aware | 16.3% (8.9% for jobs > 0.5 s) | +1.4% |
+| Monte Carlo | dynamic | 34.1% (10.1% for jobs > 0.5 s) | +31.0% |
+| matmul n=2048 | equal | 15.5% | +8.1% |
+| matmul n=2048 | capacity_aware | 17.3% | +17.3% |
+| matmul n=2048 | dynamic | 24.4% | +24.4% |
+
+* **Matmul now meets the plan's target of under 25%**, down from 40–68% before
+  Patch 3. Getting there took two further fixes that the plan did not
+  anticipate:
+  1. The binary wire format. Base64 JSON made the coordinator's single event
+     loop the bottleneck: chunks were dispatched 25 ms apart and responses
+     queued.
+  2. The shared-uplink bound. Concurrent transfers share the coordinator's
+     link, which independent per-worker bandwidths cannot express.
+* **Dynamic is under-predicted on short jobs by construction.** Its prediction
+  is the ideal water-filling bound T\*, which ignores the per-chunk round
+  trips that dominate millisecond-scale GPU jobs. For jobs over 0.5 s, the
+  error is 10%.
+* **The calibration-only model is much worse for matmul.** With `--model reset`,
+  Monte Carlo capacity-aware stays accurate (5.8%), but matmul reaches 38–43%,
+  because link bandwidth is only learned from traffic. This is why the harness
+  converges the model before recording.
+
+**Performance.** All values are mean ± 95% CI.
+
+| Experiment | equal | capacity_aware | dynamic |
+|---|---|---|---|
+| E2–E4: CPU workers, N = 2e8 | 1.393 ± 0.058 s | 1.189 ± 0.057 s | **1.070 ± 0.017 s** |
+| E5: GPU + CPUs, N = 2e9 | 9.59 ± 0.21 s | **0.046 ± 0.003 s** | 0.072 ± 0.012 s |
+| E8: failure of the fastest CPU worker | 1.643 ± 0.086 s | 1.822 ± 0.085 s | **1.437 ± 0.063 s** |
+| E8: slowdown ×4 | 1.660 ± 0.149 s | 1.630 ± 0.234 s | **1.326 ± 0.070 s** |
+| E11: matmul n=2048 | 0.246 ± 0.030 s | **0.221 ± 0.018 s** | 0.222 ± 0.014 s |
+
+* **Matmul is about 4× faster than before the patches** (0.91 s → 0.22 s).
+  The gains come from the binary transport and from not resending matrix B
+  to workers that already cache it.
+* **E1 warm-up is fixed.** The first B1 repetition is within 2% of the rest.
+  E5 capacity-aware shows no drift across reps (40–53 ms).
+* **All earlier conclusions still hold:**
+  * capacity-aware beats equal;
+  * dynamic is most robust to slowdowns and failures;
+  * classic GSS is badly hurt by GPU heterogeneity (5.24 s, against 0.072 s
+    for the weighted share);
+  * the single GPU alone (B1, 32 ms) remains faster than the distributed hybrid
+    on one machine.
+* The two-GPU experiment (E12) tests whether distribution beats a single GPU
+  once a second comparable GPU is available. It needs the second laptop; see
+  [`LAN_RUNBOOK.md`](LAN_RUNBOOK.md).
+
+**Not run here:**
+* E10-emulated, which needs Docker;
+* E10-LAN, E12 and E8-LAN, which need the second laptop.
+
+The code, Compose files, entrypoint, preflight and runbook for all of them are
+in place and unit-tested.
+
+
+### Baseline results at commit 1425fd8 (before the patches)
+
+The sections below are the original 2026-11-29 run, kept for comparison.
 
 Full run on 2026-11-29: 10 repetitions per cell, each preceded by one
 unrecorded warm-up job; values are mean ± 95% CI half-width; **730 recorded

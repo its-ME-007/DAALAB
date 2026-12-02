@@ -16,14 +16,18 @@ import time
 from worker.chunk_executor import apply_cpu_limits
 KERNEL_THREADS, CPU_LIMIT_LABELS = apply_cpu_limits()
 
-from fastapi import FastAPI, HTTPException, BackgroundTasks, Header
+from fastapi import FastAPI, HTTPException, BackgroundTasks, Header, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse, Response
 import uvicorn
 from datetime import datetime, timezone
 from typing import Dict
 from contextlib import asynccontextmanager
 from dotenv import load_dotenv
 import asyncio
+import json
+
+from common import wire
 
 from typing import Optional
 from worker.worker_state import WorkerState
@@ -203,8 +207,28 @@ async def execute_job(request: ExecutionRequest):
 # API Endpoints
 # ============================================================================
 
+NETEM_SPEC = os.getenv("NETEM", "").strip()  # set by docker/worker-entrypoint.sh (Patch 6)
+
+
+def _code_version() -> str:
+    """CAPS commit this worker runs: CAPS_VERSION env, else `git rev-parse`, else 'unknown'."""
+    if os.getenv("CAPS_VERSION"):
+        return os.environ["CAPS_VERSION"]
+    try:
+        import subprocess
+        root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        out = subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=root, capture_output=True,
+                             text=True, timeout=5)
+        return out.stdout.strip() or "unknown"
+    except Exception:
+        return "unknown"
+
+
+CAPS_VERSION = _code_version()
+
+
 def _throttle_label() -> Optional[str]:
-    labels = CPU_LIMIT_LABELS + fault_state.label()
+    labels = CPU_LIMIT_LABELS + ([f"emulated WAN: {NETEM_SPEC}"] if NETEM_SPEC else []) + fault_state.label()
     return "; ".join(labels) if labels else None
 
 
@@ -226,6 +250,7 @@ def init_parallel() -> None:
         capacity_ops_s=capacities.get("monte_carlo"),
         capacities=capacities or None,
         kernel_threads=KERNEL_THREADS,
+        version=CAPS_VERSION,
         throttle=_throttle_label(),
     )
     caps = ", ".join(f"{k}={v:.3g} ops/s" for k, v in capacities.items()) or "skipped"
@@ -238,10 +263,21 @@ def _check_token(token: Optional[str]) -> None:
         raise HTTPException(status_code=401, detail="invalid or missing X-CAPS-Token")
 
 
-@app.post("/execute_chunk", response_model=ChunkResult)
-async def execute_chunk(request: ChunkRequest, x_caps_token: Optional[str] = Header(None)):
-    """Run one chunk of a registered workload in-process and return its partial result."""
+@app.post("/execute_chunk")
+async def execute_chunk(raw: Request, x_caps_token: Optional[str] = Header(None)):
+    """Run one chunk of a registered workload in-process and return its partial result.
+
+    Accepts JSON or the binary CAPS frame (common/wire.py) and answers in the
+    same encoding the request used.
+    """
     _check_token(x_caps_token)
+    binary = raw.headers.get("content-type", "").startswith(wire.CONTENT_TYPE)
+    try:
+        body = await raw.body()
+        payload = wire.unpack(body) if binary else json.loads(body)
+        request = ChunkRequest(**payload)
+    except Exception as e:
+        raise HTTPException(status_code=422, detail=f"invalid chunk request: {e}")
     if fault_state.latency_ms > 0:
         await asyncio.sleep(fault_state.latency_ms / 1000.0)
     if fault_state.take_failure():
@@ -288,11 +324,26 @@ async def execute_chunk(request: ChunkRequest, x_caps_token: Optional[str] = Hea
     if fault_state.crashed_during(t_start):
         raise HTTPException(status_code=503, detail="worker failed during chunk (injected fault); work lost")
 
-    return ChunkResult(
+    result = ChunkResult(
         job_id=request.job_id, chunk_id=request.chunk_id, worker_id=WORKER_ID,
         partial=partial, compute_ms=compute_ms, ops=float(partial.get("ops", 0)),
         device=device, throttle=_throttle_label(),
-    )
+    ).model_dump()
+    if binary:
+        return Response(content=wire.pack(result), media_type=wire.CONTENT_TYPE)
+    return JSONResponse(content=wire.to_jsonable(result))
+
+
+@app.post("/ping")
+async def ping_payload(request: Request, x_caps_token: Optional[str] = Header(None)):
+    """Bandwidth probe: receives a payload and reports its size (token-protected, Patch 3/7)."""
+    _check_token(x_caps_token)
+    body = await request.body()
+    if fault_state.latency_ms > 0:
+        await asyncio.sleep(fault_state.latency_ms / 1000.0)
+    if fault_state.is_down():
+        raise HTTPException(status_code=503, detail="worker down (injected fault)")
+    return {"worker_id": WORKER_ID, "bytes": len(body), "t": time.time()}
 
 
 @app.get("/ping")

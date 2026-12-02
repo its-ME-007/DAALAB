@@ -639,6 +639,7 @@ For issues, questions, or contributions:
 
 - [Heterogeneous Parallel Scheduling](docs/PARALLEL_SCHEDULING.md)
 - [CAPS Evolution Plan](docs/CAPS_EVOLUTION_PLAN.md)
+- [CAPS Patch Plan](docs/CAPS_PATCH_PLAN.md) and [LAN runbook (two laptops, two GPUs)](docs/LAN_RUNBOOK.md)
 - [AI Service Documentation](docs/AI_SERVICE_README.md)
 - [Database Schema](docs/schema.sql)
 - [Migration Guide](docs/DATABASE_MIGRATION_COMPLETE.md)

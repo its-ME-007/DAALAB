@@ -127,6 +127,7 @@ class WorkerState(BaseModel):
     capacities: Optional[Dict[str, float]] = Field(None, description="Calibrated throughput per workload (ops/s)")
     throttle: Optional[str] = Field(None, description="Any artificial or resource limit, e.g. 'docker cpus=0.5'")
     kernel_threads: Optional[int] = Field(None, description="Threads used by in-process kernels")
+    version: Optional[str] = Field(None, description="CAPS code version (git commit) the worker runs")
 
 
 class WorkerRegistration(BaseModel):

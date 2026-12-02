@@ -111,3 +111,29 @@ def dynamic_chunk(remaining_units: int, n_workers: int, capacity: float, latency
     else:
         share = r / (2.0 * max(1, n_workers))
     return min(r, max(min_chunk_units(capacity, latency, unit_ops, factor), int(math.ceil(share))))
+
+
+def effective_capacity(capacity: float, bandwidth: float, bytes_per_op: float) -> float:
+    """C' = 1 / (1/C + b/B): throughput once per-op payload transfer is charged (Patch 3).
+
+    With b = 0 (Monte Carlo) or unknown bandwidth this is exactly C, so plans
+    for compute-bound workloads are unchanged.
+    """
+    if capacity <= 0:
+        return 0.0
+    if bytes_per_op <= 0 or bandwidth <= 0 or math.isinf(bandwidth):
+        return capacity
+    return 1.0 / (1.0 / capacity + bytes_per_op / bandwidth)
+
+
+def effective_latency(latency: float, shared_bytes: float, bandwidth: float) -> float:
+    """L' = L + S/B: per-worker start-up cost including one-off shared data not yet cached."""
+    if shared_bytes <= 0 or bandwidth <= 0 or math.isinf(bandwidth):
+        return latency
+    return latency + shared_bytes / bandwidth
+
+
+def partition_finish_times(sizes: Sequence[int], unit_ops: float, capacities: Sequence[float],
+                           latencies: Sequence[float]) -> List[float]:
+    """Model finish time of every partition (0 for idle workers)."""
+    return [(l + n * unit_ops / c) if n > 0 else 0.0 for n, c, l in zip(sizes, capacities, latencies)]

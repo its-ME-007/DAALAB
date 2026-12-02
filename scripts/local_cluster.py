@@ -9,7 +9,15 @@ Usage:
     python scripts/local_cluster.py up                 # default: cpu-1, cpu-2, cpu-4, gpu-0
     python scripts/local_cluster.py up --no-gpu
     python scripts/local_cluster.py up --spec "cpu-a:0,cpu-b:1-2,gpu-0:gpu"
+    python scripts/local_cluster.py up --bind 0.0.0.0 --advertise 192.168.1.20 --id-prefix rtx5060
     python scripts/local_cluster.py down
+
+LAN mode (CAPS_PATCH_PLAN Patch 7): ``--bind 0.0.0.0`` accepts connections from
+other machines and ``--advertise <lan-ip>`` makes the printed WORKER_URLS use
+that address. Binding beyond loopback requires CAPS_TOKEN in the environment,
+so chunk, fault and probe endpoints are never open to the whole network.
+Worker IDs get a ``--id-prefix`` (default: short host name) so two laptops never
+both report ``gpu-0``.
     python scripts/local_cluster.py status
 
 ``up`` prints the WORKER_URLS line for the coordinator and records PIDs in
@@ -19,8 +27,10 @@ logs/cluster.json so ``down`` can stop them.
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import os
+import socket
 import subprocess
 import sys
 import time
@@ -57,11 +67,34 @@ def _get(url: str, timeout: float = 2.0):
         return json.loads(r.read())
 
 
-def up(spec: str, extra_env: Dict[str, str], wait_s: float = 120.0) -> List[str]:
+def default_prefix() -> str:
+    return socket.gethostname().split(".")[0].lower()
+
+
+def is_loopback(host: str) -> bool:
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return host.lower() == "localhost"
+
+
+def check_bind(bind: str, token: str) -> None:
+    """Refuse to expose workers beyond loopback without a shared token."""
+    if not is_loopback(bind) and not token:
+        raise SystemExit(f"Refusing --bind {bind} without CAPS_TOKEN: chunk, fault and probe endpoints would be "
+                         "open to the whole network. Set CAPS_TOKEN (same value on the coordinator) and retry.")
+
+
+def up(spec: str, extra_env: Dict[str, str], wait_s: float = 120.0, bind: str = "127.0.0.1",
+       advertise: str = "", id_prefix: str = "") -> List[str]:
+    check_bind(bind, os.environ.get("CAPS_TOKEN", ""))
     os.makedirs(os.path.join(ROOT, "logs"), exist_ok=True)
+    host = advertise or ("127.0.0.1" if is_loopback(bind) or bind == "0.0.0.0" else bind)
     procs = []
     for w in parse_spec(spec):
-        env = dict(os.environ, WORKER_ID=w["id"], WORKER_PORT=w["port"], WORKER_HOST="127.0.0.1",
+        if id_prefix:
+            w["id"] = f"{id_prefix}-{w['id']}"
+        env = dict(os.environ, WORKER_ID=w["id"], WORKER_PORT=w["port"], WORKER_HOST=bind,
                    ENABLE_CODE_EXEC="false", ENABLE_RESOURCE_MONITORING="false", PYTHONUNBUFFERED="1")
         env.update(extra_env)
         if w["cores"] == "gpu":
@@ -73,12 +106,13 @@ def up(spec: str, extra_env: Dict[str, str], wait_s: float = 120.0) -> List[str]
         log = open(os.path.join(ROOT, "logs", f"worker-{w['id']}.log"), "w")
         p = subprocess.Popen([sys.executable, "-m", "worker.worker_server"], cwd=ROOT, env=env,
                              stdout=log, stderr=subprocess.STDOUT)
-        procs.append({**w, "pid": p.pid, "url": f"http://127.0.0.1:{w['port']}"})
+        local_url = f"http://127.0.0.1:{w['port']}"
+        procs.append({**w, "pid": p.pid, "url": f"http://{host}:{w['port']}", "local_url": local_url})
     with open(STATE, "w") as f:
         json.dump(procs, f, indent=2)
 
     deadline = time.time() + wait_s
-    pending = {p["url"] for p in procs}
+    pending = {p["local_url"] for p in procs}
     while pending and time.time() < deadline:
         for url in list(pending):
             try:
@@ -101,7 +135,7 @@ def status() -> None:
         return
     for p in json.load(open(STATE)):
         try:
-            s = _get(f"{p['url']}/status")
+            s = _get(f"{p.get('local_url', p['url'])}/status")
             caps = s.get("capacities") or {}
             print(f"  {s['worker_id']:<8} {s['device']:<4} {p['url']}  "
                   f"mc={caps.get('monte_carlo', 0):.3g}/s  mm={caps.get('matmul', 0):.3g} flop/s  "
@@ -131,6 +165,9 @@ def main() -> None:
     ap.add_argument("--spec", help="comma list of id:cores (cores like 0, 2-3 or 'gpu')")
     ap.add_argument("--no-gpu", action="store_true")
     ap.add_argument("--env", action="append", default=[], help="extra KEY=VALUE for every worker")
+    ap.add_argument("--bind", default="127.0.0.1", help="interface to listen on (0.0.0.0 for LAN; needs CAPS_TOKEN)")
+    ap.add_argument("--advertise", default="", help="address to put in WORKER_URLS (this machine's LAN IP)")
+    ap.add_argument("--id-prefix", default=None, help="worker id prefix (default: short host name; '' for none)")
     a = ap.parse_args()
     if a.cmd == "up":
         down()
@@ -139,7 +176,9 @@ def main() -> None:
             sys.path.insert(0, ROOT)
             from workloads import get_cupy
             gpu = get_cupy() is not None
-        up(a.spec or default_spec(gpu), dict(kv.split("=", 1) for kv in a.env))
+        prefix = default_prefix() if a.id_prefix is None else a.id_prefix
+        up(a.spec or default_spec(gpu), dict(kv.split("=", 1) for kv in a.env),
+           bind=a.bind, advertise=a.advertise, id_prefix=prefix)
     elif a.cmd == "down":
         down()
     else:

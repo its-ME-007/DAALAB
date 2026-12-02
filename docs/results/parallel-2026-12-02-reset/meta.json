@@ -1,0 +1,120 @@
+{
+  "started": "2026-12-02T21:32:16",
+  "args": {
+    "workers": "http://127.0.0.1:8101,http://127.0.0.1:8102,http://127.0.0.1:8103,http://127.0.0.1:8104",
+    "experiments": "E2,E5,E11",
+    "reps": 10,
+    "n_cpu": 200000000,
+    "n_hybrid": 2000000000,
+    "sizes": "1e5,1e6,1e7,1e8,1e9,1e10",
+    "seq_max": 1000000000.0,
+    "latencies": "0,20,100",
+    "slowdown": 4.0,
+    "matmul_n": 2048,
+    "e12_sizes": "1e9,1e10,1e11",
+    "model": "reset",
+    "allow_docker": false,
+    "docker_faults": false,
+    "out": "results/parallel/patched-reset"
+  },
+  "host": {
+    "platform": "Windows-11-10.0.26300-SP0",
+    "processor": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+    "python": "3.14.5",
+    "cpu_count": 20,
+    "numpy": "2.4.4",
+    "cupy": "14.2.0",
+    "gpu": "NVIDIA GeForce RTX 5060 Laptop GPU"
+  },
+  "power": {
+    "on_mains": true,
+    "battery_percent": 80,
+    "power_plan": "Power Scheme GUID: cd7d1396-b7de-464b-b29a-9b4059c2413b  (Acer)"
+  },
+  "docker": {
+    "installed": false
+  },
+  "model_mode": "reset",
+  "workers": [
+    {
+      "worker_id": "lemonade-cpu-1",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-12-02T16:02:11.929124Z",
+      "device": "cpu",
+      "device_name": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+      "capacity_ops_s": 36009811.69218757,
+      "capacities": {
+        "matmul": 95808733758.14009,
+        "monte_carlo": 36009811.69218757
+      },
+      "throttle": "cpu affinity=1 core (1)",
+      "kernel_threads": 1,
+      "version": "d8ea7c0",
+      "url": "http://127.0.0.1:8101"
+    },
+    {
+      "worker_id": "lemonade-cpu-2",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-12-02T16:02:11.917277Z",
+      "device": "cpu",
+      "device_name": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+      "capacity_ops_s": 41066424.64765072,
+      "capacities": {
+        "matmul": 139769412752.25162,
+        "monte_carlo": 41066424.64765072
+      },
+      "throttle": "cpu affinity=2 cores (2-3)",
+      "kernel_threads": 2,
+      "version": "d8ea7c0",
+      "url": "http://127.0.0.1:8102"
+    },
+    {
+      "worker_id": "lemonade-cpu-4",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-12-02T16:02:11.908882Z",
+      "device": "cpu",
+      "device_name": "Intel64 Family 6 Model 198 Stepping 2, GenuineIntel",
+      "capacity_ops_s": 78024649.93589848,
+      "capacities": {
+        "matmul": 212086886450.28998,
+        "monte_carlo": 78024649.93589848
+      },
+      "throttle": "cpu affinity=4 cores (4-7)",
+      "kernel_threads": 4,
+      "version": "d8ea7c0",
+      "url": "http://127.0.0.1:8103"
+    },
+    {
+      "worker_id": "lemonade-gpu-0",
+      "queue_cost_ms": 0.0,
+      "active_jobs": 0,
+      "cpu_util": null,
+      "mem_util": null,
+      "is_healthy": true,
+      "last_heartbeat": "2026-12-02T16:02:11.902277Z",
+      "device": "gpu",
+      "device_name": "NVIDIA GeForce RTX 5060 Laptop GPU",
+      "capacity_ops_s": 63059800939.47276,
+      "capacities": {
+        "matmul": 764133393900.8611,
+        "monte_carlo": 63059800939.47276
+      },
+      "throttle": "cpu affinity=1 core (0)",
+      "kernel_threads": 1,
+      "version": "d8ea7c0",
+      "url": "http://127.0.0.1:8104"
+    }
+  ]
+}
